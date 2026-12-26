@@ -6,6 +6,7 @@ uniform mediump vec3 sky;
 varying mediump vec2 uv;
 varying mediump vec2 tile;
 varying mediump vec4 light;
+varying mediump vec3 flow;
 void main(){
     vec4 p=model*vec4(a.xyz,1.);
     float d=mod(a.w,8.);
@@ -30,16 +31,18 @@ void main(){
         p.xz+=bend*rise;
         p.y+=b.y*(rise-1.);
     }
+    if(clock.z<.5 && a.w>=128.) p.y+=sin(clock.x*1.5+(p.x+p.z)*.25)*.08;
+    flow=vec3(mod(clock.x,1000.),abs(n.y),mod((p.x+p.z)*.35,6.2831853));
     gl_Position=vp*p;
     gl_Position.z=2.*gl_Position.z-gl_Position.w;
     float ao=.7+.10*mod(floor(a.w/8.),4.);
     float lum=max(max(mod(b.w,16.),floor(b.w/16.))/15.,.07);
     float ndl=max(dot(n,sun),0.);
     float shade=d<2.?.75:(d<3.?.45:(d<4.?1.:.85));
-    vec3 ambient=sky*(.25+.4*lum)+vec3(.04,.05,.02);
+    vec3 ambient=sky*(.25+.4*lum);
     vec3 diffuse=direct*shade*step(.001,ndl)*(.4*ndl+.6);
     float fog=clamp(2.*gl_Position.w/max(1.,clock.y)-1.,0.,1.);
-    light=vec4(sqrt(ao*(ambient+diffuse)),fog);
+    light=vec4(ao*(ambient+diffuse+sky*.08*max(n.y,0.)+vec3(.25,.35,.15)*(1.-abs(n.y))*.15),fog);
     uv=b.xy;
     tile=vec2(mod(b.z,16.),floor(b.z/16.))*8.;
     if(clock.z>.5)light=vec4(sqrt(b.xyz/255.),-1.);

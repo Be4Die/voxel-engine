@@ -85,13 +85,17 @@ pub async fn listen_with_tls(
                 #[cfg(not(target_os = "android"))]
                 if let Ok(Ok(stream)) =
                     timeout(Duration::from_secs(8), tls.acceptor.accept(stream)).await
+                    && let Err(e) = serve(stream, id, &tx).await
+                    && std::env::var_os("ENGINE_TRACE_TRANSPORT").is_some()
                 {
-                    let _ = serve(stream, id, &tx).await;
+                    eprintln!("WebSocket {id} terminated: {e}");
                 }
                 #[cfg(target_os = "android")]
                 match tls.never {}
-            } else {
-                let _ = serve(stream, id, &tx).await;
+            } else if let Err(e) = serve(stream, id, &tx).await
+                && std::env::var_os("ENGINE_TRACE_TRANSPORT").is_some()
+            {
+                eprintln!("WebSocket {id} terminated: {e}");
             }
             let _ = tx.send(Event::Disconnected(id)).await;
         });
@@ -120,7 +124,20 @@ async fn serve(
             msg=socket.next()=>match msg.transpose()?{
                 Some(Message::Binary(data))=>{
                     last=tokio::time::Instant::now();
-                    tx.try_send(Event::Packet(id,data.to_vec()))?;
+                    // A burst during a save can saturate the shared inbox.
+                    // Pause reads for this peer rather than disconnecting every
+                    // sender in that burst. Retain at most one waiting packet.
+                    let event=Event::Packet(id,data.to_vec());
+                    match tx.try_send(event) {
+                        Ok(())=>{},
+                        Err(mpsc::error::TrySendError::Closed(_))=>break,
+                        Err(mpsc::error::TrySendError::Full(event))=>{
+                            if std::env::var_os("ENGINE_TRACE_TRANSPORT").is_some(){
+                                eprintln!("peer {id}: waiting for simulation inbox");
+                            }
+                            timeout(Duration::from_secs(2),tx.send(event)).await??;
+                        }
+                    }
                 }
                 Some(Message::Ping(_))=>{timeout(Duration::from_secs(3),socket.flush()).await??;}
                 Some(Message::Pong(_))=>{},
@@ -134,4 +151,33 @@ async fn serve(
         }
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn saturated_inbox_preserves_packet_order() {
+    let (tx, mut rx) = mpsc::channel(1);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        serve(listener.accept().await.unwrap().0, 7, &tx)
+            .await
+            .unwrap();
+    });
+    let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+        .await
+        .unwrap();
+    for n in 0..4 {
+        client.send(Message::Binary(vec![n].into())).await.unwrap();
+    }
+    // Leave Connected in the only slot until the first read is pending.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let Some(Event::Connected(7, _writer)) = rx.recv().await else {
+        panic!()
+    };
+    for n in 0..4 {
+        let event = timeout(Duration::from_secs(2), rx.recv()).await.unwrap();
+        assert!(matches!(event, Some(Event::Packet(7, bytes)) if bytes == [n]));
+    }
+    client.close(None).await.unwrap();
+    server.await.unwrap();
 }

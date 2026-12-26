@@ -325,6 +325,7 @@ impl WebGl1 {
         };
         Some(GpuMesh {
             lines: false,
+            shared: false,
             bytes: bytes as u64,
             buffers: MeshBuffers::Gl(Buffers {
                 gl: gl.clone(),

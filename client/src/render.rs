@@ -9,6 +9,10 @@ pub use wgpu::Backends;
 use wgpu::util::DeviceExt;
 use wgpu::*;
 use winit::window::Window;
+#[cfg(not(target_arch = "wasm32"))]
+mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+pub use profile::FrameProfile;
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -17,6 +21,7 @@ struct Uniform {
     eye_time: [f32; 4],
     sun_fog: [f32; 4],
     sky: [f32; 4],
+    display_sky: [f32; 4],
     sky_vp: [f32; 16],
     light_vp: [f32; 16],
     ambient: [f32; 4],
@@ -52,6 +57,7 @@ pub(crate) enum MeshBuffers {
     Wgpu {
         vertices: Buffer,
         indices: Buffer,
+        format: IndexFormat,
         count: u32,
     },
     #[cfg(target_arch = "wasm32")]
@@ -59,6 +65,7 @@ pub(crate) enum MeshBuffers {
 }
 pub struct GpuMesh {
     pub(crate) lines: bool,
+    pub(crate) shared: bool,
     pub(crate) buffers: MeshBuffers,
     pub bytes: u64,
 }
@@ -116,7 +123,11 @@ pub(crate) fn visible_draws(
                 if draws[a].transparent {
                     db.total_cmp(&da)
                 } else {
-                    da.total_cmp(&db)
+                    draws[a]
+                        .mesh
+                        .batch_key()
+                        .cmp(&draws[b].mesh.batch_key())
+                        .then_with(|| da.total_cmp(&db))
                 }
             })
     });
@@ -251,7 +262,40 @@ fn transforms(device: &Device, count: usize) -> Buffer {
         mapped_at_creation: false,
     })
 }
+fn short_indices(vertex_count: usize, original: &[u32], dst: &mut Vec<u16>) -> bool {
+    if vertex_count > 65536 {
+        return false;
+    }
+    dst.clear();
+    dst.reserve(original.len().next_multiple_of(2));
+    for &i in original {
+        let Ok(value) = u16::try_from(i) else {
+            return false;
+        };
+        dst.push(value);
+    }
+    // Queue::write_buffer requires 4-byte alignment. Padding isn't drawn.
+    if dst.len() % 2 == 1 {
+        dst.push(0);
+    }
+    true
+}
 impl GpuMesh {
+    // Unique geometry keeps front-to-back order. Shared opaque models form
+    // contiguous instance runs. Identity is compared only within this frame.
+    fn batch_key(&self) -> usize {
+        if self.shared {
+            std::ptr::from_ref(self) as usize
+        } else {
+            0
+        }
+    }
+    /// Opt in models reused at many positions. Transparent order is preserved.
+    pub fn shared(mut self) -> Self {
+        self.shared = true;
+        self
+    }
+
     pub(crate) fn new(device: &Device, _queue: &Queue, mesh: &Mesh) -> Option<GpuMesh> {
         if mesh.indices.is_empty() {
             return None;
@@ -277,32 +321,63 @@ impl GpuMesh {
             })
         };
         let vertices = create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX);
-        let indices = create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX);
+        thread_local! { static SHORT: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) }; }
+        let (indices, format) = SHORT.with_borrow_mut(|short| {
+            if short_indices(mesh.vertices.len(), &mesh.indices, short) {
+                (
+                    create(bytemuck::cast_slice(short), BufferUsages::INDEX),
+                    IndexFormat::Uint16,
+                )
+            } else {
+                (
+                    create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
+                    IndexFormat::Uint32,
+                )
+            }
+        });
         Some(GpuMesh {
             lines: false,
+            shared: false,
             bytes: vertices.size() + indices.size(),
             buffers: MeshBuffers::Wgpu {
                 vertices,
                 indices,
+                format,
                 count: mesh.indices.len() as u32,
             },
         })
     }
 
     pub(crate) fn draw(&self, pass: &mut RenderPass<'_>) {
-        let (vertices, indices, count) = match &self.buffers {
+        self.draw_instances(pass, 1);
+    }
+    fn draw_instances(&self, pass: &mut RenderPass<'_>, n: u32) {
+        let (vertices, indices, format, count) = match &self.buffers {
             MeshBuffers::Wgpu {
                 vertices,
                 indices,
+                format,
                 count,
-            } => (vertices, indices, *count),
+            } => (vertices, indices, *format, *count),
             #[cfg(target_arch = "wasm32")]
             MeshBuffers::Gl(_) => return,
         };
         pass.set_vertex_buffer(0, vertices.slice(..));
-        pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
-        pass.draw_indexed(0..count, 0, 0..1);
+        pass.set_index_buffer(indices.slice(..), format);
+        pass.draw_indexed(0..count, 0, 0..n);
     }
+}
+fn run_end<T>(draws: &[Draw<'_>], slots: &[T], start: usize, index: impl Fn(&T) -> usize) -> usize {
+    let first = draws[index(&slots[start])];
+    let mut end = start + 1;
+    while end < slots.len() {
+        let next = draws[index(&slots[end])];
+        if first.transparent != next.transparent || !std::ptr::eq(first.mesh, next.mesh) {
+            break;
+        }
+        end += 1;
+    }
+    end
 }
 impl WgpuRenderer {
     /// Finish the cloud deck before a still capture instead of spreading its
@@ -342,7 +417,7 @@ impl WgpuRenderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8UnormSrgb,
+                format: TextureFormat::Rgba8Unorm,
                 usage: TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
@@ -563,7 +638,9 @@ impl WgpuRenderer {
         camera: &Camera,
         draws: &[Draw],
         ui: Option<&mut crate::ui::Ui>,
-    ) {
+        #[cfg(not(target_arch = "wasm32"))] timer: Option<&profile::Timer>,
+    ) -> usize {
+        let mut calls = 0;
         let vp = camera.matrix(self.width as f32 / self.height as f32);
         let sun = camera.sun.try_normalize().unwrap_or(Vec3::Y);
         let snap = 1200. / 2048.;
@@ -590,6 +667,15 @@ impl WgpuRenderer {
             eye_time: camera.eye.extend(camera.time).to_array(),
             grass_contact: camera.grass_uniform(),
             sun_fog: sun.extend(camera.far).to_array(),
+            display_sky: Vec3::from_array(camera.sky.map(|c| {
+                if c <= 0.0031308 {
+                    12.92 * c
+                } else {
+                    1.055 * c.powf(1. / 2.4) - 0.055
+                }
+            }))
+            .extend(0.)
+            .to_array(),
             sky: [
                 camera.sky[0],
                 camera.sky[1],
@@ -629,6 +715,10 @@ impl WgpuRenderer {
                 self.casters.push(i);
             }
         });
+        if self.casters.iter().any(|&i| draws[i].mesh.shared) {
+            self.casters
+                .sort_unstable_by_key(|&i| draws[i].mesh.batch_key());
+        }
         self.transforms.clear();
         for &(i, _) in &self.visible {
             let d = draws[i];
@@ -653,6 +743,8 @@ impl WgpuRenderer {
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("sun depth"),
+                #[cfg(not(target_arch = "wasm32"))]
+                timestamp_writes: timer.map(|t| t.pass(0)),
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.shadow_view,
                     depth_ops: Some(Operations {
@@ -665,13 +757,18 @@ impl WgpuRenderer {
             });
             pass.set_pipeline(&self.shadow_pass);
             pass.set_bind_group(0, &self.bindings, &[]);
-            for (slot, &i) in self.casters.iter().enumerate() {
+            let mut slot = 0;
+            while slot < self.casters.len() {
+                let i = self.casters[slot];
+                let end = run_end(draws, &self.casters, slot, |&i| i);
                 pass.set_vertex_buffer(
                     1,
                     self.instances
                         .slice((slot + self.visible.len()) as u64 * INSTANCE_STRIDE..),
                 );
-                draws[i].mesh.draw(&mut pass);
+                draws[i].mesh.draw_instances(&mut pass, (end - slot) as u32);
+                calls += 1;
+                slot = end;
             }
             if let Some(s) = dome {
                 s.shadows(&mut pass);
@@ -712,6 +809,8 @@ impl WgpuRenderer {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(color_attachment(load))],
                 depth_stencil_attachment: Some(depth_attachment()),
+                #[cfg(not(target_arch = "wasm32"))]
+                timestamp_writes: timer.map(|t| t.pass(2)),
                 ..Default::default()
             });
             let opaque = if self.wireframe {
@@ -723,7 +822,10 @@ impl WgpuRenderer {
             pass.set_bind_group(0, &self.bindings, &[]);
             pass.set_bind_group(1, &self.shadow_bind, &[]);
             let mut current = opaque;
-            for (slot, &(i, _)) in self.visible.iter().enumerate() {
+            let mut slot = 0;
+            while slot < self.visible.len() {
+                let i = self.visible[slot].0;
+                let end = run_end(draws, &self.visible, slot, |v| v.0);
                 let d = &draws[i];
                 let next = if d.mesh.lines {
                     &self.lines
@@ -737,7 +839,9 @@ impl WgpuRenderer {
                     current = next;
                 }
                 pass.set_vertex_buffer(1, self.instances.slice(slot as u64 * INSTANCE_STRIDE..));
-                d.mesh.draw(&mut pass);
+                d.mesh.draw_instances(&mut pass, (end - slot) as u32);
+                calls += 1;
+                slot = end;
             }
         }
         if let Some(ui) = ui {
@@ -749,7 +853,12 @@ impl WgpuRenderer {
                 [self.width, self.height],
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(t) = timer {
+            t.resolve(&mut encoder);
+        }
         self.queue.submit([encoder.finish()]);
+        calls
     }
 }
 struct SurfaceState {
@@ -940,7 +1049,14 @@ impl Display {
             format: state.config.view_formats.first().copied(),
             ..Default::default()
         });
-        renderer.draw(&view, camera, draws, ui);
+        renderer.draw(
+            &view,
+            camera,
+            draws,
+            ui,
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+        );
         state.window.pre_present_notify();
         frame.present();
         Ok(())
@@ -951,6 +1067,8 @@ impl Display {
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Capture {
     pub renderer: Renderer,
+    target: Option<TextureView>,
+    timer: Option<profile::Timer>,
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl Capture {
@@ -970,6 +1088,7 @@ impl Capture {
             .map_err(|e| e.to_string())?;
         let (device, queue) = adapter
             .request_device(&DeviceDescriptor {
+                required_features: adapter.features() & Features::TIMESTAMP_QUERY,
                 required_limits: Limits::downlevel_webgl2_defaults()
                     .using_resolution(adapter.limits()),
                 ..Default::default()
@@ -982,6 +1101,8 @@ impl Capture {
             adapter.get_info().name
         );
         Ok(Self {
+            target: None,
+            timer: None,
             renderer: Renderer(Backend::Wgpu(WgpuRenderer::new(
                 device,
                 queue,
@@ -1017,7 +1138,13 @@ impl Capture {
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        r.draw(&texture.create_view(&Default::default()), camera, draws, ui);
+        r.draw(
+            &texture.create_view(&Default::default()),
+            camera,
+            draws,
+            ui,
+            None,
+        );
         let stride = (r.width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = r.device.create_buffer(&BufferDescriptor {
             label: None,
@@ -1058,5 +1185,78 @@ impl Capture {
             rgba.extend_from_slice(&row[..r.width as usize * 4]);
         }
         Ok(rgba)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn short_indices_boundaries_and_upload_alignment() {
+        let mut tmp = Vec::new();
+        assert!(short_indices(65536, &[0, 1, 65535], &mut tmp));
+        assert_eq!(tmp, [0, 1, 65535, 0]);
+        assert!(!short_indices(65537, &[65536], &mut tmp));
+        assert!(!short_indices(4, &[65536], &mut tmp));
+        assert!(short_indices(3, &[1, 2], &mut tmp));
+        assert_eq!(tmp, [1, 2]);
+    }
+    #[test]
+    #[ignore = "requires a Vulkan device"]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shared_draws_match_reference_pixels() {
+        use crate::mesh::Face;
+        let mut gpu = pollster::block_on(Capture::new(
+            Backends::VULKAN,
+            128,
+            128,
+            &vec![255; 128 * 128 * 4],
+        ))
+        .unwrap();
+        let cam = Camera {
+            eye: Vec3::new(0., 2., 32.),
+            grass_contact: None,
+            forward: Vec3::NEG_Z,
+            fov: 1.,
+            far: 100.,
+            time: 0.,
+            sky: [0.1, 0.2, 0.3],
+            sun: Vec3::Y,
+        };
+        let mut mesh = Mesh::default();
+        mesh.quad([0; 3], [4, 4], 5, Face::lit(1));
+        let shared = gpu.renderer.upload(&mesh).unwrap().shared();
+        assert_eq!(shared.bytes, 4 * 8 + 6 * 2);
+        let mut wide = mesh;
+        wide.vertices.resize(65537, wide.vertices[0]);
+        let unique: Vec<_> = (0..4)
+            .map(|_| gpu.renderer.upload(&wide).unwrap())
+            .collect();
+        let mk = |i: usize, m| {
+            let p = Vec3::new(i as f32 * 6. - 11., 0., 0.);
+            Draw {
+                mesh: m,
+                origin: p,
+                basis: glam::Mat3::IDENTITY,
+                center: p + Vec3::splat(2.),
+                radius: 4.,
+                transparent: false,
+            }
+        };
+        let single: Vec<_> = unique.iter().enumerate().map(|(i, m)| mk(i, m)).collect();
+        let repeated: Vec<_> = (0..4).map(|i| mk(i, &shared)).collect();
+        let frame = gpu.rgba(&cam, &single).unwrap();
+        assert!(
+            frame
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[..] != frame[0..4])
+        );
+        assert!(gpu.rgba(&cam, &repeated).unwrap() == frame);
+        let stats = gpu.profile(&cam, &repeated, None).unwrap();
+        assert_eq!((stats.instances, stats.draws), (8, 2));
+        gpu.renderer.set_wireframe(true);
+        assert!(gpu.rgba(&cam, &single).unwrap() == gpu.rgba(&cam, &repeated).unwrap());
     }
 }

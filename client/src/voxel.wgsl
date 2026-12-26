@@ -3,6 +3,7 @@ struct Frame {
     eye_time:vec4f,
     sun_fog:vec4f,
     sky:vec4f,
+    display_sky:vec4f,
     sky_vp:mat4x4f,
     light_vp:mat4x4f,
     ambient:vec4f,
@@ -30,6 +31,9 @@ struct Out{
 };
 fn position(a:vec4u,b:vec4u,origin:vec3f,rot:mat3x3f)->vec3f{
     var p=origin.xyz+rot*vec3f(a.xyz);
+    if ((a.w&128u)!=0u){
+        p.y+=sin(frame.eye_time.w*1.5+(p.x+p.z)*.25)*.08;
+    }
     if ((a.w&32u)!=0u){
         let t=frame.eye_time.w;
         let center=origin.xz+vec2f(f32(b.x&15u),f32(b.x>>4u))*8.+4.;
@@ -84,7 +88,7 @@ fn filtered_shadow(q:vec3f,n:vec3f,dist:f32,ndl:f32)->f32{
     if strength<.001 || q.z>1. || q.z<0. {return 1.;}
     let bias=max(.0006*(1.-ndl),.0003);
     let projected=(frame.light_vp*vec4f(n,0.)).xy;
-    let slope=projected*vec2f(1.,-1.)*(600.*1200./4499.)/max(ndl,.001);
+    let slope=clamp(projected*vec2f(1.,-1.)*(600.*1200./4499.)/max(ndl,.001),vec2f(-35.),vec2f(35.));
     var shadow=0.;
     for(var x=-1;x<=1;x++){
         for(var y=-1;y<=1;y++){
@@ -111,23 +115,30 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
     return frame.direct.rgb*max(0.,mix(rayleigh,mie,.75)*haze*frame.direct.a*.4*shaft+dither);
 }
 @fragment fn fragment(in:Out)->@location(0) vec4f{
-    let rel=frame.eye_time.xyz-in.world;
+    let rel=select(frame.eye_time.xyz,frame.grass_contact.xyz,frame.grass_contact.w>0.)-in.world;
     let dist=length(rel);
     let view=rel/max(0.001,dist);
     let uv=vec2i(floor(in.uv))%vec2i(8);
     let base=vec2i(i32(in.mat%16u),i32(in.mat/16u))*8;
     var c=textureLoad(atlas,base+uv,0);
     let sun=frame.sun_fog.xyz;
-    var n=normalize(in.normal);
+    let n=normalize(in.normal);
     let water=c.a<.99;
     if water{
         let t=frame.eye_time.w;
-        let wave=vec3f(sin(in.world.z*.41+t),0,cos(in.world.x*.26-t*1.3));
-        n=normalize(n+wave*.09);
-        let fresnel=pow(1.-clamp(dot(view,n),0.,1.),4.);
-        c=vec4f(mix(c.rgb,frame.sky.rgb,.5*fresnel)+frame.direct.rgb*pow(max(0.,dot(reflect(-sun,n),view)),72.),mix(c.a,.94,fresnel));
+        let st=in.uv*.125;
+        if abs(n.y)<.5{
+            let flow=fract(st+vec2f(0.,t*1.3));
+            let side=textureLoad(atlas,base+vec2i(flow*8.),0);
+            c=vec4f(side.rgb+sin(flow.x*6.28+t*3.)*.05,.72);
+        }else{
+            let a=fract(st+vec2f(.08,.05)*t);
+            let b=fract(st*1.15-vec2f(.05,.08)*t);
+            let tex=(textureLoad(atlas,base+vec2i(a*8.),0)+textureLoad(atlas,base+vec2i(b*8.),0))*.5;
+            c=vec4f(tex.rgb+sin((in.world.x+in.world.z)*.35+t*2.2)*.04,.65);
+        }
     }
-    let sky=frame.sky.rgb;
+    let sky=frame.display_sky.rgb;
     let ndl=dot(n,sun);
     var shadow=0.;
     var direct=vec3f(0.);
@@ -136,7 +147,7 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
         let intensity=mix(select(.12,.60,water),1.,smoothstep(0.,1.,shadow));
         direct=frame.direct.rgb*(in.light.z*(ndl*.4+.6)*intensity*frame.direct.a);
     }
-    let ambient=sqrt(sky)*(in.light.y*.4+.25);
+    let ambient=sky*(in.light.y*.4+.25);
     let gtao=mix(.85,1.,n.y*.5+.5);
     let ao=select(in.light.x*gtao,max(in.light.x,.85),water);
     let ground=vec3f(.25,.35,.15);
@@ -157,8 +168,15 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
     }
     let rgb=c.rgb*(direct+ambient+indirect+local)*ao;
     let far=min(1200.,frame.sun_fog.w);
-    let fog=select(clamp((dist-.5*far)/(.5*far),0.,1.),clamp((dist-20.)/(min(350.,far)-20.),0.,1.),frame.sky.w>.5);
-    return vec4f(mix(rgb,sky,fog)+scattering(in.world,-view,dist,shadow,in.clip.xy),c.a);
+    let depth=1./in.clip.w;
+    let submerged=frame.sky.w>.5;
+    let fog=select(clamp((depth-.5*far)/(.5*far),0.,1.),clamp((depth-20.)/330.,0.,1.),submerged);
+    let haze=select(sky,vec3f(.1,.4,.8),submerged);
+    // Material swatches and the lighting presets are display RGB. Decode
+    // once, after shading, before writing the linear color to the sRGB view.
+    let color=max(vec3f(0.),mix(rgb,haze,fog)+scattering(in.world,-view,dist,shadow,in.clip.xy));
+    let linear=select(color/12.92,pow((color+.055)/1.055,vec3f(2.4)),color>vec3f(.04045));
+    return vec4f(linear,c.a);
 }
 
 struct SkyOut {
@@ -174,7 +192,7 @@ struct SkyOut {
     }else{
         o.clip=frame.sky_vp*vec4f(p,1.);
         let n=normals[a.w&7u];
-        let sky=sqrt(frame.sky.rgb);
+        let sky=frame.display_sky.rgb;
         let lum=dot(sky,vec3f(.299,.587,.114));
         let day=clamp((lum-.08)/.30,0.,1.);
         let albedo=mix(.75*sky+.9*frame.ambient.rgb,vec3f(1.),day);
