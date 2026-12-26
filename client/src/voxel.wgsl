@@ -140,10 +140,17 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
         let crest=primary*.6+crosswave*.4;
         let coast=smoothstep(.70,.94,in.detail.y+.18*crest);
         if abs(n.y)<.5{
-            let flow=fract(in.uv*.125+vec2f(0.,t*1.3));
-            let side=textureLoad(atlas,base+vec2i(flow*8.),0);
-            let thread=smoothstep(.76,.97,sin(dot(p,vec2f(.85,1.3))+t*.72+flow.y*.9));
-            c=vec4f(side.rgb+vec3f(.22,.19,.15)*thread,.66);
+            // Sample falling ribbons in world space so they continue
+            // down cliffs across independently oriented block faces.
+            let lane=dot(p,vec2f(1.,1.));
+            let fall=in.world.y+t*25.;
+            let current=sin(lane*1.41+sin(fall*.14+lane*.32)*.65);
+            let strip=smoothstep(.57,.98,current);
+            let air=smoothstep(.24,.94,sin(fall*.39+lane*2.7)+sin(fall*.21-lane*.52)*.5);
+            let froth=strip*(.12+.78*air);
+            let tint=mix(vec3f(.062,.35,.58),vec3f(.18,.73,.82),.54+.35*current);
+            c=vec4f(mix(tint,vec3f(.86,1.,1.),froth),.59+froth*.4);
+            gleam=vec3f(.13,.25,.29)*(froth+.13);
         }else{
             n=normalize(n+vec3f(.125*primary+.045*crosswave,0.,.16*crosswave-.04*primary));
             let sight=normalize(frame.eye_time.xyz-in.world);

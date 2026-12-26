@@ -34,6 +34,10 @@ void main(){
     }
     if(clock.z<.5 && a.w>=128.) p.y+=sin(clock.x*1.6+p.x*.118+p.z*.087)*.24+sin(p.z*.179-p.x*.063-clock.x*1.14)*.135;
     flow=vec3(mod(clock.x,1000.),abs(n.y),mod((p.x+p.z)*.35,6.2831853));
+    if(abs(n.y)<.5){
+        flow.z=mod(p.x+p.z,128.);
+        detail.z=mod(p.y,256.);
+    }
     gl_Position=vp*p;
     gl_Position.z=2.*gl_Position.z-gl_Position.w;
     float ao=.7+.10*mod(floor(a.w/8.),4.);
