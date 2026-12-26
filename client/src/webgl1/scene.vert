@@ -1,6 +1,7 @@
 attribute vec4 a,b;
 uniform mat4 vp,model;
-uniform vec3 sun,direct,clock;
+uniform vec3 sun,direct,clock,eye;
+uniform vec4 grass_contact;
 uniform mediump vec3 sky;
 varying mediump vec2 uv;
 varying mediump vec2 tile;
@@ -11,8 +12,23 @@ void main(){
     vec3 n=d<2.?vec3(1.,0.,0.):(d<4.?vec3(0.,1.,0.):vec3(0.,0.,1.));
     n=normalize(mat3(model)*n)*(mod(d,2.)*2.-1.);
     if(clock.z<.5 && mod(floor(a.w/32.),2.)>.5){
-        float t=clock.x*2.7+p.x*.042+p.z*.036;
-        p.xz+=vec2(sin(t),cos(1.7*t))*b.y*.1;
+        vec2 center=model[3].xz+vec2(mod(b.x,16.),floor(b.x/16.))*8.+4.;
+        float h=a.w>=64.?15.:7.;
+        float flex=min(b.y/h,1.);
+        float t=clock.x;
+        vec2 wind=vec2(sin(t*2.2+center.x*.15+center.y*.15)*1.1+sin(t*4.8+center.x*.5)*.3,
+                       cos(t*1.7+center.x*.12-center.y*.2)*1.1+cos(t*4.2+center.y*.4)*.3);
+        vec2 bend=wind*flex*flex;
+        vec2 delta=center-grass_contact.xz;
+        float d=length(delta);
+        if(grass_contact.w>0. && d<20. && abs(p.y-grass_contact.y)<24.){
+            vec2 dir=d>.001?delta/d:vec2(1.,0.);
+            bend+=dir*(6.*(1.-d/20.)*flex);
+        }
+        float dy=eye.y-(p.y-b.y);
+        float rise=smoothstep(8.,16.,length(vec3(eye.xz-center,dy-clamp(dy,0.,h))));
+        p.xz+=bend*rise;
+        p.y+=b.y*(rise-1.);
     }
     gl_Position=vp*p;
     gl_Position.z=2.*gl_Position.z-gl_Position.w;

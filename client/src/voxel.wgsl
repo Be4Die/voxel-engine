@@ -11,6 +11,7 @@ struct Frame {
     star:vec4f,
     lights:array<vec4f,4>,
     colors:array<vec4f,4>,
+    grass_contact:vec4f,
 };
 @group(0) @binding(0) var<uniform> frame:Frame;
 @group(0) @binding(1) var atlas:texture_2d<f32>;
@@ -31,11 +32,25 @@ fn position(a:vec4u,b:vec4u,origin:vec3f,rot:mat3x3f)->vec3f{
     var p=origin.xyz+rot*vec3f(a.xyz);
     if ((a.w&32u)!=0u){
         let t=frame.eye_time.w;
-        let center=floor((p.xz+vec2f(.01))/8.)*8.+4.;
-        let flex=clamp(f32(b.y)/select(7.,15.,b.y>7u),0.,1.);
+        let center=origin.xz+vec2f(f32(b.x&15u),f32(b.x>>4u))*8.+4.;
+        let h=select(7.,15.,(a.w&64u)!=0u);
+        let stem=f32(b.y);
+        let flex=min(stem/h,1.);
         let wx=sin(t*2.2+center.x*.15+center.y*.15)*1.1+sin(t*4.8+center.x*.5)*.3;
         let wz=cos(t*1.7+center.x*.12-center.y*.2)*1.1+cos(t*4.2+center.y*.4)*.3;
-        p+=vec3f(wx,0,wz)*flex*flex;
+        var bend=vec2f(wx,wz)*flex*flex;
+        let delta=center-frame.grass_contact.xz;
+        let d=length(delta);
+        if frame.grass_contact.w>0. && d<20. && abs(p.y-frame.grass_contact.y)<24. {
+            let dir=select(vec2f(1.,0.),delta/max(d,.001),d>.001);
+            bend+=dir*(6.*(1.-d/20.)*flex);
+        }
+        // Fold the whole blade near the lens, including the shadow pass.
+        let eye=frame.eye_time.xyz;
+        let dy=eye.y-(p.y-stem);
+        let near=vec3f(eye.xz-center,dy-clamp(dy,0.,h));
+        let rise=smoothstep(8.,16.,length(near));
+        p+=vec3f(bend.x*rise,stem*(rise-1.),bend.y*rise);
     }
     return p;
 }

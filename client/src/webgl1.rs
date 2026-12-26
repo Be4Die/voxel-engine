@@ -190,6 +190,8 @@ pub(crate) struct WebGl1 {
     sun: Location,
     direct: Location,
     clock: Location,
+    eye: Location,
+    grass_contact: Location,
     overlay: Overlay,
     visible: Vec<(usize, f32)>,
     frame: Cell<SkyFrame>,
@@ -248,6 +250,8 @@ impl WebGl1 {
             sun: location("sun")?,
             direct: location("direct")?,
             clock: location("clock")?,
+            eye: location("eye")?,
+            grass_contact: location("grass_contact")?,
             atlas: texture(&gl, 128, Some(atlas))?,
             scene,
             gl,
@@ -372,6 +376,8 @@ impl WebGl1 {
         gl.use_program(Some(&self.scene));
         gl.bind_texture(Gl::TEXTURE_2D, Some(&self.atlas));
         gl.uniform3f(Some(&self.sky), r, g, b);
+        gl.uniform3fv_with_f32_array(Some(&self.eye), &camera.eye.to_array());
+        gl.uniform4fv_with_f32_array(Some(&self.grass_contact), &camera.grass_uniform());
         gl.uniform3fv_with_f32_array(Some(&self.sun), &camera.sun.to_array());
         gl.uniform3fv_with_f32_array(Some(&self.direct), &(l.direct * l.intensity).to_array());
         let matrix = |loc: &Location, m: Mat4| {

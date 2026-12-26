@@ -44,6 +44,7 @@ impl Orbit {
         Camera {
             eye: self.target + self.distance * offset,
             forward: -offset,
+            grass_contact: None,
             fov: 43f32.to_radians(),
             far: 360.,
             time,

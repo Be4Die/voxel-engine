@@ -25,9 +25,12 @@ struct Uniform {
     star: [f32; 4],
     lights: [[f32; 4]; 4],
     colors: [[f32; 4]; 4],
+    grass_contact: [f32; 4],
 }
 pub struct Camera {
     pub eye: Vec3,
+    /// Foot position of the actor bending grass, in world coordinates.
+    pub grass_contact: Option<Vec3>,
     pub forward: Vec3,
     pub fov: f32,
     pub far: f32,
@@ -36,6 +39,10 @@ pub struct Camera {
     pub sun: Vec3,
 }
 impl Camera {
+    pub(crate) fn grass_uniform(&self) -> [f32; 4] {
+        self.grass_contact
+            .map_or([0.; 4], |p| p.extend(1.).to_array())
+    }
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         glam::camera::rh::proj::directx::perspective(self.fov, aspect, 0.18, self.far)
             * glam::camera::rh::view::look_to_mat4(self.eye, self.forward, Vec3::Y)
@@ -581,6 +588,7 @@ impl WgpuRenderer {
         let frame = Uniform {
             vp: vp.to_cols_array(),
             eye_time: camera.eye.extend(camera.time).to_array(),
+            grass_contact: camera.grass_uniform(),
             sun_fog: sun.extend(camera.far).to_array(),
             sky: [
                 camera.sky[0],
