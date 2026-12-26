@@ -1,0 +1,212 @@
+struct Frame {
+    vp:mat4x4f,
+    eye_time:vec4f,
+    sun_fog:vec4f,
+    sky:vec4f,
+    sky_vp:mat4x4f,
+    light_vp:mat4x4f,
+    ambient:vec4f,
+    direct:vec4f,
+    fog:vec4f,
+    star:vec4f,
+    lights:array<vec4f,4>,
+    colors:array<vec4f,4>,
+};
+@group(0) @binding(0) var<uniform> frame:Frame;
+@group(0) @binding(1) var atlas:texture_2d<f32>;
+@group(1) @binding(0) var depth_map:texture_depth_2d;
+@group(1) @binding(1) var depth_sampler:sampler_comparison;
+
+const normals=array<vec3f,6>(vec3f(-1,0,0),vec3f(1,0,0),vec3f(0,-1,0),vec3f(0,1,0),vec3f(0,0,-1),vec3f(0,0,1));
+struct Out{
+    @builtin(position) clip:vec4f,
+    @location(0) world:vec3f,
+    @location(1) light:vec3f,
+    @location(2) uv:vec2f,
+    @location(3) @interpolate(flat) mat:u32,
+    @location(4) normal:vec3f,
+    @location(5) projected:vec3f,
+};
+fn rotation(yaw:f32)->mat3x3f{
+    let ca=cos(yaw);
+    let sa=sin(yaw);
+    return mat3x3f(vec3f(ca,0,-sa),vec3f(0,1,0),vec3f(sa,0,ca));
+}
+fn position(a:vec4u,b:vec4u,origin:vec4f,rot:mat3x3f)->vec3f{
+    var p=origin.xyz+rot*vec3f(a.xyz);
+    if ((a.w&32u)!=0u){
+        let t=frame.eye_time.w;
+        let center=floor((p.xz+vec2f(.01))/8.)*8.+4.;
+        let flex=clamp(f32(b.y)/select(7.,15.,b.y>7u),0.,1.);
+        let wx=sin(t*2.2+center.x*.15+center.y*.15)*1.1+sin(t*4.8+center.x*.5)*.3;
+        let wz=cos(t*1.7+center.x*.12-center.y*.2)*1.1+cos(t*4.2+center.y*.4)*.3;
+        p+=vec3f(wx,0,wz)*flex*flex;
+    }
+    return p;
+}
+@vertex fn shadow_vertex(@location(0) a:vec4u,@location(1) b:vec4u,@location(2) origin:vec4f)->@builtin(position) vec4f{
+    return frame.light_vp*vec4f(position(a,b,origin,rotation(origin.w)),1.);
+}
+@vertex fn vertex(@location(0) a:vec4u,@location(1) b:vec4u,@location(2) origin:vec4f)->Out{
+    let norm=a.w&7u;
+    let rot=rotation(origin.w);
+    let p=position(a,b,origin,rot);
+    let n=rot*normals[norm];
+    let ao=0.70+0.10*f32((a.w>>3u)&3u);
+    let light=max(f32(b.w&15u),f32(b.w>>4u))/15.;
+    let faces=array<f32,6>(.75,.75,.45,1.,.85,.85);
+    var o:Out;
+    o.clip=frame.vp*vec4f(p,1);
+    o.light=vec3f(ao,max(light,0.07),faces[norm]);
+    o.world=p;
+    o.uv=vec2f(b.xy);
+    o.mat=b.z;
+    o.normal=n;
+    o.projected=(frame.light_vp*vec4f(p+n*.45,1.)).xyz;
+    return o;
+}
+
+fn filtered_shadow(q:vec3f,n:vec3f,dist:f32,ndl:f32)->f32{
+    let uv=q.xy*vec2f(.5,-.5)+vec2f(.5);
+    let fade=smoothstep(vec2f(0.),vec2f(.08),min(uv,vec2f(1.)-uv));
+    let strength=fade.x*fade.y*(1.-smoothstep(360.,450.,dist));
+    if strength<.001 || q.z>1. || q.z<0. {return 1.;}
+    let bias=max(.0006*(1.-ndl),.0003);
+    let projected=(frame.light_vp*vec4f(n,0.)).xy;
+    let slope=projected*vec2f(1.,-1.)*(600.*1200./4499.)/max(ndl,.001);
+    var shadow=0.;
+    for(var x=-1;x<=1;x++){
+        for(var y=-1;y<=1;y++){
+            let offset=vec2f(f32(x),f32(y))*(1.25/2048.);
+            let z=q.z+dot(offset,slope)-bias;
+            shadow+=textureSampleCompareLevel(depth_map,depth_sampler,uv+offset,z);
+        }
+    }
+    return mix(1.,shadow/9.,strength);
+}
+fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
+    let sun=frame.sun_fog.xyz;
+    let shaft=shadow*sun.y*smoothstep(12.,80.,dist);
+    if shaft<.005 || frame.direct.a<.01 || frame.fog.x<=0.{return vec3f(0.);}
+    let cosine=clamp(dot(dir,sun),-1.,1.);
+    let g=frame.fog.w;
+    let den=1.+g*g-2.*g*cosine;
+    let mie=(1.-g*g)/(12.56637061*den*sqrt(den));
+    let rayleigh=.0596831*(1.+cosine*cosine);
+    let height=(world.y+frame.eye_time.y)*.5;
+    let density=frame.fog.x*exp(-max(height-frame.fog.z,0.)*frame.fog.y);
+    let haze=1.-exp(-dist*density);
+    let dither=fract(52.9829189*fract(dot(pixel,vec2f(.06711056,.00583715))))*.002-.001;
+    return frame.direct.rgb*max(0.,mix(rayleigh,mie,.75)*haze*frame.direct.a*.4*shaft+dither);
+}
+@fragment fn fragment(in:Out)->@location(0) vec4f{
+    let rel=frame.eye_time.xyz-in.world;
+    let dist=length(rel);
+    let view=rel/max(0.001,dist);
+    let uv=vec2i(floor(in.uv))%vec2i(8);
+    let base=vec2i(i32(in.mat%16u),i32(in.mat/16u))*8;
+    var c=textureLoad(atlas,base+uv,0);
+    let sun=frame.sun_fog.xyz;
+    var n=normalize(in.normal);
+    let water=c.a<.99;
+    if water{
+        let t=frame.eye_time.w;
+        let wave=vec3f(sin(in.world.z*.41+t),0,cos(in.world.x*.26-t*1.3));
+        n=normalize(n+wave*.09);
+        let fresnel=pow(1.-clamp(dot(view,n),0.,1.),4.);
+        c=vec4f(mix(c.rgb,frame.sky.rgb,.5*fresnel)+frame.direct.rgb*pow(max(0.,dot(reflect(-sun,n),view)),72.),mix(c.a,.94,fresnel));
+    }
+    let sky=frame.sky.rgb;
+    let ndl=dot(n,sun);
+    var shadow=0.;
+    var direct=vec3f(0.);
+    if ndl>.001{
+        shadow=filtered_shadow(in.projected,n,dist,ndl);
+        let intensity=mix(select(.12,.60,water),1.,smoothstep(0.,1.,shadow));
+        direct=frame.direct.rgb*(in.light.z*(ndl*.4+.6)*intensity*frame.direct.a);
+    }
+    let ambient=sqrt(sky)*(in.light.y*.4+.25);
+    let gtao=mix(.85,1.,n.y*.5+.5);
+    let ao=select(in.light.x*gtao,max(in.light.x,.85),water);
+    let ground=vec3f(.25,.35,.15);
+    let bounce=sky*.08*max(n.y,0.)+ground*(1.-abs(n.y))*.15+c.rgb*ground*(1.-shadow)*.25;
+    let indirect=select(bounce*(in.light.y*.5+.5),vec3f(0.),water);
+    var local=vec3f(0.);
+    for(var i=0u;i<4u;i++){
+        let lamp=frame.lights[i];
+        if lamp.w>0. {
+            let delta=lamp.xyz-in.world;
+            let d=length(delta);
+            if d<lamp.w {
+                let falloff=1.-(d/lamp.w)*(d/lamp.w);
+                let diffuse=.1+.9*max(0.,dot(n,delta/max(d,.001)));
+                local+=frame.colors[i].rgb*frame.colors[i].w*diffuse*falloff*falloff/(1.+.03*d+.003*d*d);
+            }
+        }
+    }
+    let rgb=c.rgb*(direct+ambient+indirect+local)*ao;
+    let far=min(1200.,frame.sun_fog.w);
+    let fog=select(clamp((dist-.5*far)/(.5*far),0.,1.),clamp((dist-20.)/(min(350.,far)-20.),0.,1.),frame.sky.w>.5);
+    return vec4f(mix(rgb,sky,fog)+scattering(in.world,-view,dist,shadow,in.clip.xy),c.a);
+}
+
+struct SkyOut {
+    @builtin(position) clip:vec4f,
+    @location(0) color:vec4f,
+};
+@vertex fn sky_vertex(@location(0) a:vec4u,@location(1) color:vec4f,@location(2) x:vec4f,@location(3) y:vec4f,@location(4) z:vec4f,@location(5) origin:vec4f)->SkyOut{
+    var o:SkyOut;
+    let p=(mat4x4f(x,y,z,origin)*vec4f(vec3f(a.xyz),1.)).xyz;
+    if origin.w>.5{
+        o.clip=frame.sky_vp*vec4f(frame.eye_time.xyz+p,1.);
+        o.color=color;
+    }else{
+        o.clip=frame.sky_vp*vec4f(p,1.);
+        let n=normals[a.w&7u];
+        let sky=sqrt(frame.sky.rgb);
+        let lum=dot(sky,vec3f(.299,.587,.114));
+        let day=clamp((lum-.08)/.30,0.,1.);
+        let albedo=mix(.75*sky+.9*frame.ambient.rgb,vec3f(1.),day);
+        let shade=select(.9,select(.78,1.,n.y>0.),n.y!=0.)*mix(.88,1.,clamp(f32(a.y)/64.,0.,1.));
+        let diffuse=frame.direct.rgb*(frame.direct.a*max(dot(n,frame.sun_fog.xyz),0.));
+        let daylight=albedo*(shade*.85+diffuse*.25+sky*.10);
+        let night=albedo*((1.2*frame.ambient.rgb+.4*sky)*shade+diffuse*.5);
+        let rgb=mix(night,daylight,day);
+        o.color=vec4f(mix(frame.sky.rgb,rgb*rgb,clamp((3600.-o.clip.w)/1600.,0.,1.)),1.);
+    }
+    return o;
+}
+@fragment fn paint_sky(in:SkyOut)->@location(0) vec4f{return in.color;}
+@vertex fn cloud_shadow(@location(0) a:vec4u,@location(5) origin:vec4f)->@builtin(position) vec4f{
+    return frame.light_vp*vec4f(origin.xyz+vec3f(a.xyz),1.);
+}
+struct SpriteOut{
+    @builtin(position) clip:vec4f,
+    @location(0) color:vec4f,
+    @location(1) uv:vec2f,
+};
+@vertex fn sprite(@builtin(vertex_index) vertex_id:u32,@location(0) pos:vec4f,@location(1) color:vec4f,@location(2) twinkle:vec2f)->SpriteOut{
+    let corners=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(1,1),vec2f(-1,-1),vec2f(1,1),vec2f(-1,1));
+    let corner=corners[vertex_id];
+    var o:SpriteOut;
+    var center=pos.xyz;
+    o.color=color;
+    o.uv=corner;
+    if twinkle.x>0. {
+        let c=frame.star.y;
+        let s=frame.star.z;
+        center=vec3f(pos.x*c+pos.z*s,pos.y,-pos.x*s+pos.z*c);
+        let pulse=.65+.35*sin(frame.eye_time.w*twinkle.x+twinkle.y);
+        o.color=vec4f(color.rgb*pulse,color.a*frame.star.x*(.8+.2*pulse));
+        o.uv=vec2f(0.);
+    }
+    let right=normalize(vec3f(-center.z,0.,center.x));
+    let up=cross(right,normalize(center));
+    o.clip=frame.sky_vp*vec4f(frame.eye_time.xyz+center+(right*corner.x+up*corner.y)*pos.w,1.);
+    return o;
+}
+@fragment fn glow(in:SpriteOut)->@location(0) vec4f{
+    let d=length(in.uv);
+    let a=max(0.,1.-d*d)*exp(-d*2.5);
+    return vec4f(in.color.rgb,in.color.a*a);
+}

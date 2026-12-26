@@ -1,0 +1,2752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voxel Asset Studio</title>
+  <script src="/vendor/three.min.js"></script>
+  <script src="/vendor/OrbitControls.js"></script>
+  <style>
+    :root {
+      --bg: #10131a;
+      --bg-surface: #171b26;
+      --bg-panel: #1f2535;
+      --border: #2c364c;
+      --border-focus: #3b82f6;
+      --text: #e2e8f0;
+      --text-muted: #8c9cb5;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --font: 'Inter', sans-serif;
+      --mono: 'JetBrains Mono', monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+    }
+    header {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 52px;
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+    .brand span { color: var(--text-muted); font-weight: 500; }
+    .badge {
+      background: #2563eb22;
+      color: var(--primary);
+      border: 1px solid var(--primary);
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 0.72rem;
+      font-family: var(--mono);
+    }
+    nav {
+      display: flex;
+      gap: 4px;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-muted);
+      padding: 7px 13px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 500;
+      transition: all 0.15s;
+    }
+    .tab-btn:hover {
+      background: var(--bg-panel);
+      color: var(--text);
+    }
+    .tab-btn.active {
+      background: var(--bg-panel);
+      color: var(--primary);
+      border-color: var(--border);
+      font-weight: 600;
+    }
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    button.btn {
+      background: var(--primary);
+      color: #fff;
+      border: 1px solid transparent;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.82rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: 0.15s;
+    }
+    button.btn:hover { background: var(--primary-hover); }
+    button.btn-accent { background: var(--accent); }
+    button.btn-accent:hover { background: var(--accent-hover); }
+    button.btn-danger { background: var(--danger); }
+    button.btn-danger:hover { filter: brightness(1.1); }
+    button.btn-panel { background: var(--bg-panel); border: 1px solid var(--border); color: var(--text); }
+    button.btn-panel:hover { background: var(--border); }
+    button.btn-active { border-color: var(--primary); color: var(--primary); background: #2563eb22; }
+
+    main {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+    .tab-content {
+      display: none;
+      width: 100%;
+      height: 100%;
+    }
+    .tab-content.active {
+      display: flex;
+    }
+
+    /* Master-Detail Layout */
+    .sidebar-list {
+      width: 320px;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+    .list-header {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .search-input {
+      flex: 1;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-size: 0.82rem;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--border-focus); }
+    .items-container {
+      flex: 1;
+      overflow-y: auto;
+    }
+    .list-item {
+      padding: 10px 14px;
+      border-bottom: 1px solid #1c2230;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: 0.1s;
+    }
+    .list-item:hover { background: var(--bg-panel); }
+    .list-item.selected {
+      background: #2563eb24;
+      border-left: 3px solid var(--primary);
+    }
+    .item-title { font-size: 0.88rem; font-weight: 500; }
+    .item-subtitle { font-size: 0.74rem; color: var(--text-muted); font-family: var(--mono); margin-top: 2px; }
+
+    .detail-view {
+      flex: 1;
+      padding: 24px;
+      overflow-y: auto;
+      background: var(--bg);
+    }
+    .panel-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px;
+      max-width: 860px;
+      margin-bottom: 18px;
+    }
+    .panel-title {
+      font-size: 1.02rem;
+      font-weight: 600;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .form-group.full { grid-column: span 2; }
+    label {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    input, select, textarea {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 11px;
+      border-radius: 5px;
+      font-size: 0.88rem;
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--border-focus); }
+    textarea { resize: vertical; min-height: 70px; }
+
+    /* 3D Voxel Editor Layout */
+    .voxel-editor-layout {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    .voxel-viewport-container {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: #0b0e14;
+    }
+    .voxel-top-toolbar {
+      height: 48px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 14px;
+      gap: 10px;
+      flex-shrink: 0;
+      z-index: 5;
+    }
+    .tool-group {
+      display: flex;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .tool-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 6px 12px;
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      transition: 0.15s;
+    }
+    .tool-btn:hover { background: #2c364c; color: var(--text); }
+    .tool-btn.active {
+      background: var(--primary);
+      color: #fff;
+    }
+    .palette-bar {
+      display: flex;
+      gap: 3px;
+      align-items: center;
+      padding: 0 6px;
+      overflow-x: auto;
+      max-width: 480px;
+    }
+    .color-swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 3px;
+      cursor: pointer;
+      border: 1px solid #0004;
+      flex-shrink: 0;
+      transition: transform 0.1s;
+    }
+    .color-swatch:hover { transform: scale(1.18); z-index: 2; }
+    .color-swatch.active {
+      outline: 2px solid #fff;
+      outline-offset: 1px;
+    }
+
+    #voxel-canvas {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+    }
+
+    .voxel-bottom-timeline {
+      height: 54px;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 12px;
+      flex-shrink: 0;
+      z-index: 5;
+    }
+    .frame-pill {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: 5px 11px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      cursor: pointer;
+      user-select: none;
+    }
+    .frame-pill:hover { background: #2c364c; color: var(--text); }
+    .frame-pill.active {
+      background: #2563eb33;
+      border-color: var(--primary);
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    .voxel-nav-hints {
+      position: absolute;
+      bottom: 64px;
+      left: 16px;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .voxel-nav-hints kbd {
+      background: var(--bg-panel);
+      color: var(--text);
+      padding: 2px 5px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-weight: 600;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; width: 100vw; height: 100vh;
+      background: rgba(0,0,0,0.65);
+      backdrop-filter: blur(4px);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-backdrop.active { display: flex; }
+    .modal-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      width: 520px;
+      max-width: 90vw;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: 0 16px 40px rgba(0,0,0,0.5);
+    }
+    .modal-title { font-size: 1.1rem; font-weight: 700; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+
+    /* Toast */
+    #toast-msg {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--accent);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all 0.25s;
+      z-index: 2000;
+      pointer-events: none;
+    }
+    #toast-msg.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Terminal */
+    .terminal {
+      background: #090c12;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 0.83rem;
+      color: #10b981;
+      height: 280px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+
+    /* Sprites grid */
+    .sprites-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .sprite-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      text-align: center;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .sprite-card:hover { border-color: var(--primary); transform: translateY(-2px); }
+    .sprite-img {
+      width: 52px;
+      height: 52px;
+      object-fit: contain;
+      image-rendering: pixelated;
+    }
+    .sprite-title { font-size: 0.78rem; font-weight: 600; word-break: break-all; }
+    .sprite-id { font-size: 0.68rem; color: var(--text-muted); font-family: var(--mono); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      Voxel <span>Asset Studio</span>
+      <span class="badge">Local asset editor</span>
+    </div>
+    <nav>
+      <button class="tab-btn active" onclick="switchTab('items')">Items & Gear</button>
+      <button class="tab-btn" onclick="switchTab('recipes')">Crafting Codex</button>
+      <button class="tab-btn" onclick="switchTab('blocks')">Blocks & Ores</button>
+      <button class="tab-btn" onclick="switchTab('stations')">Workstations</button>
+      <button class="tab-btn" onclick="switchTab('mobs')">Mobs & Entities</button>
+      <button class="tab-btn" onclick="switchTab('atlases')">2D Icons & Atlases</button>
+      <button class="tab-btn" onclick="switchTab('vox-editor')">3D Voxel Editor</button>
+      <button class="tab-btn" onclick="switchTab('control')">World Generation</button>
+    </nav>
+    <div class="header-actions">
+      <button class="btn btn-accent" onclick="saveAllDatasets()">Save All Datasets</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- TAB 1: ITEMS -->
+    <div id="tab-items" class="tab-content active">
+      <div class="sidebar-list">
+        <div class="list-header">
+          <input type="text" class="search-input" id="item-search" placeholder="Search items..." oninput="renderItemList()">
+          <button class="btn btn-panel" onclick="createNewItem()" title="Create New Item">+ New</button>
+        </div>
+        <div class="items-container" id="item-list"></div>
+      </div>
+      <div class="detail-view" id="item-detail">
+        <div class="panel-card">
+          <div class="panel-title">
+            <span id="item-editor-title">Item Properties</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-panel" onclick="duplicateCurrentItem()">Duplicate</button>
+              <button class="btn btn-danger" onclick="deleteSelectedItem()">Delete Item</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Item ID</label>
+              <input type="number" id="it-id">
+            </div>
+            <div class="form-group">
+              <label>Item Name</label>
+              <input type="text" id="it-name">
+            </div>
+            <div class="form-group">
+              <label>Equip Slot</label>
+              <select id="it-slot">
+                <option value="Helmet">Helmet</option>
+                <option value="Chestplate">Chestplate</option>
+                <option value="Greaves">Greaves</option>
+                <option value="Boots">Boots</option>
+                <option value="Accessory1">Accessory 1</option>
+                <option value="Accessory2">Accessory 2</option>
+                <option value="Artifact">Artifact</option>
+                <option value="Weapon">Weapon</option>
+                <option value="Count">Consumable / Material / None</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Rarity</label>
+              <select id="it-rarity">
+                <option value="Common">Common</option>
+                <option value="Rare">Rare</option>
+                <option value="Epic">Epic</option>
+                <option value="Legendary">Legendary</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Max Stack</label>
+              <input type="number" id="it-stack" value="1">
+            </div>
+            <div class="form-group">
+              <label>Visual Model ID</label>
+              <input type="number" id="it-model" value="0">
+            </div>
+            <div class="form-group full">
+              <label>2D Atlas Icon</label>
+              <div style="display:flex; gap:10px; align-items:center;">
+                <img id="it-icon-preview" src="/assets/icons/icon_101.png" style="width:40px; height:40px; background:var(--bg-panel); border:1px solid var(--border); border-radius:4px; image-rendering:pixelated;">
+                <input type="text" id="it-icon" placeholder="e.g. icon_101 or icons:sword_iron" style="flex:1;" oninput="updateItemIconPreview()">
+                <button class="btn btn-panel" onclick="openIconPicker('it-icon')">Pick Icon...</button>
+              </div>
+            </div>
+            <div class="form-group full">
+              <label>Description</label>
+              <textarea id="it-desc"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title">Stat Modifiers</div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>+ Max HP</label>
+              <input type="number" step="1" id="it-hp" value="0">
+            </div>
+            <div class="form-group">
+              <label>+ Max Mana</label>
+              <input type="number" step="1" id="it-mana" value="0">
+            </div>
+            <div class="form-group">
+              <label>+ Armor</label>
+              <input type="number" step="1" id="it-armor" value="0">
+            </div>
+            <div class="form-group">
+              <label>+ Stamina</label>
+              <input type="number" step="1" id="it-stamina" value="0">
+            </div>
+            <div class="form-group">
+              <label>Speed Multiplier (1.0 = base)</label>
+              <input type="number" step="0.05" id="it-speed" value="1.0">
+            </div>
+            <div class="form-group">
+              <label>Cooldown Reduction (0..1)</label>
+              <input type="number" step="0.05" id="it-cdr" value="0.0">
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: RECIPES -->
+    <div id="tab-recipes" class="tab-content">
+      <div class="sidebar-list">
+        <div class="list-header">
+          <input type="text" class="search-input" id="recipe-search" placeholder="Search recipes..." oninput="renderRecipeList()">
+          <button class="btn btn-panel" onclick="createNewRecipe()">+ New</button>
+        </div>
+        <div class="items-container" id="recipe-list"></div>
+      </div>
+      <div class="detail-view" id="recipe-detail">
+        <div class="panel-card">
+          <div class="panel-title">
+            <span id="recipe-editor-title">Recipe Details</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-panel" onclick="duplicateCurrentRecipe()">Duplicate</button>
+              <button class="btn btn-danger" onclick="deleteSelectedRecipe()">Delete Recipe</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Recipe ID</label>
+              <input type="number" id="rc-id">
+            </div>
+            <div class="form-group">
+              <label>Recipe Name</label>
+              <input type="text" id="rc-name">
+            </div>
+            <div class="form-group">
+              <label>Required Station</label>
+              <select id="rc-station">
+                <option value="Hand">Hand (Primitive Crafting)</option>
+                <option value="Workbench">Workbench (Верстак)</option>
+                <option value="Furnace">Furnace (Плавильня)</option>
+                <option value="Anvil">Anvil (Наковальня)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Crafting Time (seconds)</label>
+              <input type="number" step="0.5" id="rc-time" value="1.0">
+            </div>
+            <div class="form-group">
+              <label>Result Item ID</label>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input type="number" id="rc-res-id" oninput="updateResultPreview()" style="width:110px;">
+                <span id="rc-res-name" style="font-size:0.85rem; color:var(--text-muted); font-weight:600;"></span>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Result Count</label>
+              <input type="number" id="rc-res-count" value="1">
+            </div>
+            <div class="form-group full">
+              <label>Description</label>
+              <textarea id="rc-desc"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>Ingredients Table</span>
+            <button class="btn btn-panel" onclick="addIngredientRow()">+ Add Ingredient</button>
+          </div>
+          <div id="recipe-ingredients-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: BLOCKS & ORES -->
+    <div id="tab-blocks" class="tab-content">
+      <div class="sidebar-list">
+        <div class="list-header">
+          <input type="text" class="search-input" id="block-search" placeholder="Search blocks..." oninput="renderBlockList()">
+          <button class="btn btn-panel" onclick="createNewBlock()">+ New</button>
+        </div>
+        <div class="items-container" id="block-list"></div>
+      </div>
+      <div class="detail-view" id="block-detail">
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>Block Definition</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-panel" onclick="duplicateCurrentBlock()">Duplicate</button>
+              <button class="btn btn-danger" onclick="deleteSelectedBlock()">Delete Block</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Block Tag (ID 1..255)</label>
+              <input type="number" id="bl-id">
+            </div>
+            <div class="form-group">
+              <label>Block Name</label>
+              <input type="text" id="bl-name">
+            </div>
+            <div class="form-group">
+              <label>Voxel Material ID</label>
+              <input type="number" id="bl-mat" oninput="updateBlockMatSwatch()">
+              <div id="bl-mat-swatch" style="height:8px; border-radius:3px; margin-top:2px;"></div>
+            </div>
+            <div class="form-group">
+              <label>Block Type</label>
+              <select id="bl-type">
+                <option value="uniform">Uniform (Solid Cube)</option>
+                <option value="sparse">Sparse (Micro-voxels)</option>
+                <option value="liquid">Liquid (Water/Flow)</option>
+                <option value="foliage">Foliage / Plants</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Drop Item ID</label>
+              <input type="number" id="bl-drop">
+            </div>
+            <div class="form-group">
+              <label>Hardness (Hits to Break)</label>
+              <input type="number" id="bl-hardness" value="1">
+            </div>
+            <div class="form-group">
+              <label>Is Ore Node</label>
+              <input type="checkbox" id="bl-is-ore" style="width:20px; height:20px;">
+            </div>
+            <div class="form-group">
+              <label>Is Workstation Block</label>
+              <input type="checkbox" id="bl-is-station" style="width:20px; height:20px;">
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: STATIONS -->
+    <div id="tab-stations" class="tab-content">
+      <div class="sidebar-list">
+        <div class="list-header">
+          <input type="text" class="search-input" id="station-search" placeholder="Search workstations..." oninput="renderStationList()">
+          <button class="btn btn-panel" onclick="createNewStation()">+ New</button>
+        </div>
+        <div class="items-container" id="station-list"></div>
+      </div>
+      <div class="detail-view" id="station-detail">
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>Workstation Multi-block Blueprint</span>
+            <button class="btn btn-danger" onclick="deleteSelectedStation()">Delete Station</button>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Station ID</label>
+              <input type="number" id="st-id">
+            </div>
+            <div class="form-group">
+              <label>Station Name</label>
+              <input type="text" id="st-name">
+            </div>
+            <div class="form-group">
+              <label>Station Type</label>
+              <select id="st-type">
+                <option value="Hand">Hand</option>
+                <option value="Workbench">Workbench</option>
+                <option value="Furnace">Furnace</option>
+                <option value="Anvil">Anvil</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Origin Block Tag</label>
+              <input type="number" id="st-tag">
+            </div>
+            <div class="form-group full">
+              <label>3D Model File (.voxb)</label>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input list="models-datalist" id="st-model" class="search-input" style="flex:1;" placeholder="Select or type model (e.g. workbench.voxb)">
+                <button class="btn btn-panel" onclick="openModelInVoxelEditor(document.getElementById('st-model').value)">Edit in 3D</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Fuel Supported</label>
+              <input type="checkbox" id="st-fuel" style="width:20px; height:20px;">
+            </div>
+            <div class="form-group full">
+              <label>Surrogate Offsets JSON (Multi-block footprint)</label>
+              <input type="text" id="st-surrogates" placeholder="[[1, 0, 0]]">
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 5: MOBS & ENTITIES -->
+    <div id="tab-mobs" class="tab-content">
+      <div class="sidebar-list">
+        <div class="list-header">
+          <input type="text" class="search-input" id="mob-search" placeholder="Search mobs..." oninput="renderMobList()">
+          <button class="btn btn-panel" onclick="createNewMob()">+ New</button>
+        </div>
+        <div class="items-container" id="mob-list"></div>
+      </div>
+      <div class="detail-view" id="mob-detail">
+        <div class="panel-card">
+          <div class="panel-title">
+            <span id="mob-editor-title">Mob Identity & Combat Stats</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-panel" onclick="openMobInVoxelEditor()">Edit Model in 3D Editor</button>
+              <button class="btn btn-danger" onclick="deleteSelectedMob()">Delete Mob</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Mob ID</label>
+              <input type="number" id="mb-id">
+            </div>
+            <div class="form-group">
+              <label>Mob Name</label>
+              <input type="text" id="mb-name">
+            </div>
+            <div class="form-group">
+              <label>Type Key (internal)</label>
+              <input type="text" id="mb-key" placeholder="e.g. spider, rabbit, wolf">
+            </div>
+            <div class="form-group">
+              <label>AI Behavior</label>
+              <select id="mb-ai">
+                <option value="passive">Passive (Flee on danger)</option>
+                <option value="neutral">Neutral (Attack when struck)</option>
+                <option value="aggressive">Aggressive (Hostile on sight)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>3D Model (.voxb)</label>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input list="models-datalist" id="mb-model" class="search-input" style="flex:1;" placeholder="Select or type model (e.g. spider.voxb)">
+                <button class="btn btn-panel" onclick="openModelInVoxelEditor(document.getElementById('mb-model').value)">Edit in 3D</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>2D Portrait / Icon</label>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input type="text" id="mb-icon" placeholder="icon_407" style="flex:1;">
+                <button class="btn btn-panel" onclick="openIconPicker('mb-icon')">Pick...</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Max HP</label>
+              <input type="number" step="5" id="mb-hp" value="50">
+            </div>
+            <div class="form-group">
+              <label>Attack Damage</label>
+              <input type="number" step="1" id="mb-dmg" value="10">
+            </div>
+            <div class="form-group">
+              <label>Attack Range</label>
+              <input type="number" step="0.5" id="mb-range" value="6.0">
+            </div>
+            <div class="form-group">
+              <label>Move Speed</label>
+              <input type="number" step="1" id="mb-speed" value="15.0">
+            </div>
+            <div class="form-group">
+              <label>XP Reward on Kill</label>
+              <input type="number" id="mb-xp" value="10">
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title">World Spawn Rules</div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Min Spawn Y</label>
+              <input type="number" id="mb-min-y" value="10">
+            </div>
+            <div class="form-group">
+              <label>Max Spawn Y</label>
+              <input type="number" id="mb-max-y" value="400">
+            </div>
+            <div class="form-group">
+              <label>Spawn Weight (%)</label>
+              <input type="number" id="mb-weight" value="50">
+            </div>
+            <div class="form-group">
+              <label>Max Mob Population Cap</label>
+              <input type="number" id="mb-cap" value="20">
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>Drop Table</span>
+            <button class="btn btn-panel" onclick="addMobDropRow()">+ Add Drop</button>
+          </div>
+          <div id="mob-drops-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 6: 2D ATLASES & ICONS -->
+    <div id="tab-atlases" class="tab-content">
+      <div class="sidebar-list">
+        <div class="list-header">
+          <button class="btn btn-panel" style="width:100%;" onclick="createNewAtlas()">+ New Atlas</button>
+        </div>
+        <div class="items-container" id="atlas-list"></div>
+      </div>
+      <div class="detail-view" id="atlas-detail">
+        <div class="panel-card">
+          <div class="panel-title">
+            <span id="atlas-title">Atlas Metadata</span>
+            <div style="display:flex; gap:8px;">
+              <input type="file" id="icon-file-input" style="display:none;" accept="image/png" onchange="uploadIconFile(this)">
+              <button class="btn btn-panel" onclick="document.getElementById('icon-file-input').click()">Upload PNG/Icon</button>
+              <button class="btn btn-panel" onclick="addNewSpriteToAtlas()">+ Add Sprite</button>
+              <button class="btn btn-danger" onclick="deleteSelectedAtlas()">Delete Atlas</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Atlas Name</label>
+              <input type="text" id="at-name">
+            </div>
+            <div class="form-group">
+              <label>Description</label>
+              <input type="text" id="at-desc">
+            </div>
+          </div>
+          <div class="sprites-grid" id="atlas-sprites-container"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 7: 3D VOXEL EDITOR -->
+    <div id="tab-vox-editor" class="tab-content">
+      <div class="voxel-editor-layout">
+        <!-- Models Sidebar -->
+        <div class="sidebar-list">
+          <div class="list-header">
+            <input type="text" class="search-input" id="voxel-model-search" placeholder="Search .voxb..." oninput="renderVoxelModelList()">
+            <button class="btn btn-panel" onclick="openNewModelModal()">+ New</button>
+          </div>
+          <div class="items-container" id="voxel-model-list"></div>
+          <div style="padding:14px; border-top:1px solid var(--border); background:var(--bg-panel);">
+            <div style="font-size:0.8rem; font-weight:600; color:var(--text-muted); margin-bottom:8px;">MODEL SPECS</div>
+            <div id="voxel-model-stats" style="font-family:var(--mono); font-size:0.78rem; line-height:1.5;">Select a model</div>
+            <div style="display:flex; gap:8px; margin-top:12px;">
+              <button class="btn btn-accent" style="flex:1;" onclick="saveCurrentVoxelModel()">Save .voxb</button>
+              <button class="btn btn-danger" onclick="deleteCurrentVoxelModel()">&times;</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Viewport & Toolbar -->
+        <div class="voxel-viewport-container">
+          <div class="voxel-top-toolbar">
+            <div class="tool-group">
+              <button class="tool-btn active" id="tool-draw" onclick="setVoxelTool('draw')">Draw</button>
+              <button class="tool-btn" id="tool-erase" onclick="setVoxelTool('erase')">Erase</button>
+              <button class="tool-btn" id="tool-paint" onclick="setVoxelTool('paint')">Paint</button>
+              <button class="tool-btn" id="tool-pick" onclick="setVoxelTool('pick')">Pick</button>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:6px;">
+              <label>Brush:</label>
+              <select id="brush-size" style="padding:3px 6px; font-size:0.8rem;">
+                <option value="1">1x1</option>
+                <option value="2">2x2</option>
+              </select>
+            </div>
+
+            <div class="palette-bar" id="palette-swatch-bar"></div>
+
+            <div style="margin-left:auto; display:flex; gap:6px;">
+              <button class="btn btn-panel" style="padding:4px 8px; font-size:0.78rem;" onclick="resetVoxelCamera()">Center</button>
+              <button class="btn btn-panel" style="padding:4px 8px; font-size:0.78rem;" id="btn-toggle-grid" onclick="toggleVoxelGrid()">Grid</button>
+              <button class="btn btn-panel" style="padding:4px 8px; font-size:0.78rem;" id="btn-toggle-box" onclick="toggleVoxelBounds()">Box</button>
+            </div>
+          </div>
+
+          <canvas id="voxel-canvas"></canvas>
+
+          <div class="voxel-nav-hints">
+            <span><kbd>ЛКМ</kbd> Рисовать/Стирать</span>
+            <span><kbd>ПКМ</kbd> Вращение камеры</span>
+            <span><kbd style="color:var(--accent);">СКМ / Колесико</kbd> Перемещение (Pan)</span>
+            <span><kbd>Shift+ПКМ / WASD</kbd> Сдвиг</span>
+            <span><kbd>Скролл</kbd> Зум</span>
+            <button class="btn btn-panel" style="padding:2px 8px; font-size:0.75rem; pointer-events:auto;" onclick="resetVoxelCamera()">Сброс камеры</button>
+          </div>
+
+          <div class="voxel-bottom-timeline">
+            <div style="display:flex; align-items:center; gap:6px;" id="clip-control-group">
+              <label>Clip:</label>
+              <select id="voxel-clip-select" onchange="onClipChanged()" style="padding:4px 8px; font-size:0.8rem;"></select>
+              <button class="btn btn-panel" style="padding:4px 8px; font-size:0.78rem;" onclick="addNewClipPrompt()">+ Clip</button>
+            </div>
+
+            <div style="height:24px; width:1px; background:var(--border);"></div>
+
+            <div style="display:flex; align-items:center; gap:4px;" id="frame-pills-container"></div>
+
+            <div style="display:flex; gap:4px;">
+              <button class="btn btn-panel" style="padding:4px 8px;" onclick="addEmptyFrame()">+ Frame</button>
+              <button class="btn btn-panel" style="padding:4px 8px;" onclick="duplicateActiveFrame()">Dup</button>
+              <button class="btn btn-danger" style="padding:4px 8px;" onclick="deleteActiveFrame()">&times;</button>
+            </div>
+
+            <div style="margin-left:auto; display:flex; align-items:center; gap:10px;">
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input type="checkbox" id="onion-skin-toggle" onchange="renderActiveVoxelFrame()">
+                Onion Skin
+              </label>
+              <button class="btn btn-panel" id="voxel-play-btn" onclick="toggleVoxelPlayback()">Play</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 8: WORLD GEN & ENGINE CONTROL -->
+    <div id="tab-control" class="tab-content">
+      <div class="detail-view">
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>World Generation Settings (world_gen.json)</span>
+            <button class="btn btn-accent" onclick="saveWorldGenConfig()">Save World Gen Config</button>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>World Seed</label>
+              <input type="number" id="wg-seed" value="1337">
+            </div>
+            <div class="form-group">
+              <label>Region Range (-N..N)</label>
+              <input type="number" id="wg-range" value="2">
+            </div>
+            <div class="form-group">
+              <label>Sea / Water Level (Y)</label>
+              <input type="number" id="wg-water" value="300">
+            </div>
+            <div class="form-group">
+              <label>Central Mountain Dome Radius</label>
+              <input type="number" id="wg-mt-radius" value="200.0">
+            </div>
+            <div class="form-group">
+              <label>Base Plains Elevation</label>
+              <input type="number" id="wg-base-h" value="300.0">
+            </div>
+            <div class="form-group">
+              <label>Cave Lake Water Floor Y</label>
+              <input type="number" id="wg-cave-lake" value="14">
+            </div>
+          </div>
+          <div style="margin-top:14px; font-size:0.85rem; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Ore Vein Strata</div>
+          <div class="form-grid" style="margin-top:8px;">
+            <div class="form-group">
+              <label>Coal Ore (Min Y - Max Y - Threshold)</label>
+              <div style="display:flex; gap:6px;">
+                <input type="number" id="wg-coal-min" value="60" style="width:70px;">
+                <input type="number" id="wg-coal-max" value="430" style="width:70px;">
+                <input type="number" step="0.01" id="wg-coal-th" value="0.60" style="flex:1;">
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Iron Ore (Min Y - Max Y - Threshold)</label>
+              <div style="display:flex; gap:6px;">
+                <input type="number" id="wg-iron-min" value="15" style="width:70px;">
+                <input type="number" id="wg-iron-max" value="280" style="width:70px;">
+                <input type="number" step="0.01" id="wg-iron-th" value="0.63" style="flex:1;">
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Gold Ore (Min Y - Max Y - Threshold)</label>
+              <div style="display:flex; gap:6px;">
+                <input type="number" id="wg-gold-min" value="4" style="width:70px;">
+                <input type="number" id="wg-gold-max" value="85" style="width:70px;">
+                <input type="number" step="0.01" id="wg-gold-th" value="0.68" style="flex:1;">
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <datalist id="models-datalist"></datalist>
+
+  <!-- Create New 3D Model Modal -->
+  <div class="modal-backdrop" id="modal-new-model">
+    <div class="modal-box">
+      <div class="modal-title">Create New 3D Voxel Model</div>
+      <div class="form-grid">
+        <div class="form-group full">
+          <label>File Name (.voxb)</label>
+          <input type="text" id="nm-name" placeholder="e.g. skeleton.voxb">
+        </div>
+        <div class="form-group">
+          <label>Dimensions X</label>
+          <input type="number" id="nm-sx" value="16" min="1" max="64">
+        </div>
+        <div class="form-group">
+          <label>Dimensions Y</label>
+          <input type="number" id="nm-sy" value="16" min="1" max="64">
+        </div>
+        <div class="form-group">
+          <label>Dimensions Z</label>
+          <input type="number" id="nm-sz" value="16" min="1" max="64">
+        </div>
+        <div class="form-group">
+          <label>Model Type</label>
+          <select id="nm-type">
+            <option value="0">Block / Static (Type 0)</option>
+            <option value="1" selected>Skeletal / Clips (Type 1)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-panel" onclick="closeModals()">Cancel</button>
+        <button class="btn btn-accent" onclick="confirmCreateNewModel()">Create & Open</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Icon Picker Modal -->
+  <div class="modal-backdrop" id="modal-icon-picker">
+    <div class="modal-box" style="width:680px;">
+      <div class="modal-title">Select Icon from 2D Atlases</div>
+      <input type="text" class="search-input" id="icon-picker-search" placeholder="Filter icons..." oninput="renderIconPickerList()">
+      <div class="sprites-grid" id="icon-picker-grid" style="max-height:360px; overflow-y:auto;"></div>
+      <div class="modal-footer">
+        <button class="btn btn-panel" onclick="closeModals()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-msg">Notification</div>
+
+  <script>
+    // 28 Material Game Engine Palette
+    const PALETTE_DATA = [
+      { id: 0,  name: "Air / Void", hex: 0x000000, css: "transparent" },
+      { id: 1,  name: "Stone", hex: 0x8c8c8c, css: "#8c8c8c" },
+      { id: 2,  name: "Dirt", hex: 0x8b4513, css: "#8b4513" },
+      { id: 3,  name: "Grass", hex: 0x3caa32, css: "#3caa32" },
+      { id: 4,  name: "Leaves", hex: 0x228b22, css: "#228b22" },
+      { id: 5,  name: "Wood", hex: 0x654321, css: "#654321" },
+      { id: 6,  name: "Sand", hex: 0xd2b48c, css: "#d2b48c" },
+      { id: 7,  name: "Water", hex: 0x3f76e4, css: "#3f76e4" },
+      { id: 8,  name: "Snow", hex: 0xf0f8ff, css: "#f0f8ff" },
+      { id: 9,  name: "Red Flower", hex: 0xdc143c, css: "#dc143c" },
+      { id: 10, name: "Yellow Flower", hex: 0xffd700, css: "#ffd700" },
+      { id: 11, name: "Skin", hex: 0xf0b8a0, css: "#f0b8a0" },
+      { id: 12, name: "Steel", hex: 0xa0b8c8, css: "#a0b8c8" },
+      { id: 13, name: "Gold", hex: 0xe6b428, css: "#e6b428" },
+      { id: 14, name: "Leather", hex: 0x463228, css: "#463228" },
+      { id: 15, name: "Cape Blue", hex: 0x283c96, css: "#283c96" },
+      { id: 16, name: "Crimson", hex: 0xb41e28, css: "#b41e28" },
+      { id: 17, name: "Visor", hex: 0x1e1e1e, css: "#1e1e1e" },
+      { id: 18, name: "Fire 1", hex: 0xff640a, css: "#ff640a" },
+      { id: 19, name: "Fire 2", hex: 0xffd214, css: "#ffd214" },
+      { id: 20, name: "Fire 3", hex: 0xdc1414, css: "#dc1414" },
+      { id: 21, name: "Tunic Green", hex: 0x64b450, css: "#64b450" },
+      { id: 22, name: "Boots Brown", hex: 0x78461e, css: "#78461e" },
+      { id: 23, name: "Linen", hex: 0xdcc8af, css: "#dcc8af" },
+      { id: 24, name: "Charcoal", hex: 0x505050, css: "#505050" },
+      { id: 28, name: "Coal Ore", hex: 0x333333, css: "#333333" },
+      { id: 29, name: "Iron Ore", hex: 0xc07b58, css: "#c07b58" },
+      { id: 30, name: "Gold Ore", hex: 0xd4af37, css: "#d4af37" },
+      { id: 31, name: "Workbench", hex: 0x8b5a2b, css: "#8b5a2b" },
+      { id: 32, name: "Furnace", hex: 0x5a5a5a, css: "#5a5a5a" },
+      { id: 33, name: "Anvil", hex: 0x2b2b2b, css: "#2b2b2b" }
+    ];
+
+    let items = [], recipes = [], blocks = [], stations = [], mobs = [], atlases = [], worldGen = {};
+    let selectedItem = null, selectedRecipe = null, selectedBlock = null, selectedStation = null, selectedMob = null, selectedAtlas = null;
+    let iconPickerTargetInput = null;
+
+    function html(parts, ...values) {
+      return parts.reduce((out, part, i) => {
+        if (!i) return part;
+        const text = String(values[i - 1] ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+        return out + text + part;
+      }, '');
+    }
+
+    let datasetsLoaded = false;
+    async function request(url, options = {}) {
+      const response = await fetch(url, {...options, headers: {...options.headers, "X-Requested-With": "EngineEditor"}});
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw Error(error.message || ('HTTP ' + response.status));
+      }
+      return response;
+    }
+    window.addEventListener('unhandledrejection', event => showToast(event.reason.message || 'Request failed'));
+
+    async function init() {
+      await Promise.all([
+        request('/api/assets/items').then(r => r.json()).then(d => items = d),
+        request('/api/assets/recipes').then(r => r.json()).then(d => recipes = d),
+        request('/api/assets/blocks').then(r => r.json()).then(d => blocks = d),
+        request('/api/assets/stations').then(r => r.json()).then(d => stations = d),
+        request('/api/assets/mobs').then(r => r.json()).then(d => mobs = d),
+        request('/api/assets/atlases').then(r => r.json()).then(d => atlases = d),
+        request('/api/assets/world_gen').then(r => r.json()).then(d => worldGen = d)
+      ]);
+
+      datasetsLoaded = true;
+      renderItemList();
+      renderRecipeList();
+      renderBlockList();
+      renderStationList();
+      renderMobList();
+      renderAtlasList();
+      populateModelDropdowns();
+      populateWorldGenForm();
+      initVoxelPaletteUI();
+      try { initVoxelStudio(); } catch (e) { showToast(e.message); }
+
+    }
+
+    function switchTab(tabId) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('onclick') === "switchTab('" + tabId + "')"));
+      document.getElementById('tab-' + tabId).classList.add('active');
+      if (tabId === 'vox-editor') {
+        setTimeout(onVoxelEditorTabActive, 50);
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast-msg');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2500);
+    }
+
+    /* ---------------- ITEMS ---------------- */
+    function renderItemList() {
+      const q = document.getElementById('item-search').value.toLowerCase();
+      const container = document.getElementById('item-list');
+      container.innerHTML = '';
+      const filtered = items.filter(it => it.name.toLowerCase().includes(q) || String(it.id).includes(q));
+      filtered.forEach(it => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (selectedItem && selectedItem.id === it.id ? ' selected' : '');
+        div.innerHTML = html`<div><div class="item-title">${it.name}</div><div class="item-subtitle">#${it.id} &bull; ${it.slot}</div></div><span class="badge">${it.rarity}</span>`;
+        div.onclick = () => selectItem(it);
+        container.appendChild(div);
+      });
+      if (!selectedItem && filtered.length > 0) selectItem(filtered[0]);
+    }
+
+    function selectItem(it) {
+      selectedItem = it;
+      document.querySelectorAll('#item-list .list-item').forEach(el => el.classList.remove('selected'));
+      renderItemList();
+
+      document.getElementById('it-id').value = it.id;
+      document.getElementById('it-name').value = it.name;
+      document.getElementById('it-slot').value = it.slot || 'Count';
+      document.getElementById('it-rarity').value = it.rarity || 'Common';
+      document.getElementById('it-stack').value = it.max_stack || 1;
+      document.getElementById('it-model').value = it.visual_model_id || 0;
+      document.getElementById('it-icon').value = it.icon_id || `icon_${it.id}`;
+      document.getElementById('it-desc').value = it.description || '';
+
+      const mods = it.modifiers || {};
+      document.getElementById('it-hp').value = mods.add_hp || 0;
+      document.getElementById('it-mana').value = mods.add_mana || 0;
+      document.getElementById('it-armor').value = mods.add_armor || 0;
+      document.getElementById('it-stamina').value = mods.add_stamina || 0;
+      document.getElementById('it-speed').value = mods.speed_multiplier !== undefined ? mods.speed_multiplier : 1.0;
+      document.getElementById('it-cdr').value = mods.cooldown_reduction || 0;
+      updateItemIconPreview();
+    }
+
+    function updateItemIconPreview() {
+      const val = document.getElementById('it-icon').value.trim();
+      const prev = document.getElementById('it-icon-preview');
+      const filename = resolveIconFilename(val);
+      prev.src = `/assets/icons/${filename}`;
+    }
+
+    function createNewItem() {
+      const nextId = items.reduce((max, i) => Math.max(max, i.id), 0) + 1;
+      const newItem = {
+        id: nextId,
+        name: "New Crafted Item",
+        description: "A newly created item definition.",
+        slot: "Count",
+        rarity: "Common",
+        max_stack: 99,
+        visual_model_id: 0,
+        icon_id: `icon_${nextId}`,
+        modifiers: {}
+      };
+      items.push(newItem);
+      selectItem(newItem);
+      showToast(`Created Item #${nextId}`);
+    }
+
+    function duplicateCurrentItem() {
+      if (!selectedItem) return;
+      const nextId = items.reduce((max, i) => Math.max(max, i.id), 0) + 1;
+      const copy = JSON.parse(JSON.stringify(selectedItem));
+      copy.id = nextId;
+      copy.name = selectedItem.name + " (Copy)";
+      items.push(copy);
+      selectItem(copy);
+      showToast(`Duplicated Item #${nextId}`);
+    }
+
+    function deleteSelectedItem() {
+      if (!selectedItem) return;
+      if (!confirm(`Delete item ${selectedItem.name} (#${selectedItem.id})?`)) return;
+      items = items.filter(i => i.id !== selectedItem.id);
+      selectedItem = null;
+      renderItemList();
+      showToast("Item deleted");
+    }
+
+    /* ---------------- RECIPES ---------------- */
+    function renderRecipeList() {
+      const q = document.getElementById('recipe-search').value.toLowerCase();
+      const container = document.getElementById('recipe-list');
+      container.innerHTML = '';
+      const filtered = recipes.filter(r => r.name.toLowerCase().includes(q) || String(r.id).includes(q));
+      filtered.forEach(r => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (selectedRecipe && selectedRecipe.id === r.id ? ' selected' : '');
+        div.innerHTML = html`<div><div class="item-title">${r.name}</div><div class="item-subtitle">#${r.id} &bull; ${r.station}</div></div>`;
+        div.onclick = () => selectRecipe(r);
+        container.appendChild(div);
+      });
+      if (!selectedRecipe && filtered.length > 0) selectRecipe(filtered[0]);
+    }
+
+    function selectRecipe(r) {
+      selectedRecipe = r;
+      document.querySelectorAll('#recipe-list .list-item').forEach(el => el.classList.remove('selected'));
+      renderRecipeList();
+
+      document.getElementById('rc-id').value = r.id;
+      document.getElementById('rc-name').value = r.name;
+      document.getElementById('rc-station').value = r.station || 'Hand';
+      document.getElementById('rc-time').value = r.time_seconds || 1.0;
+      document.getElementById('rc-res-id').value = r.result ? r.result.item_id : 0;
+      document.getElementById('rc-res-count').value = r.result ? r.result.count : 1;
+      document.getElementById('rc-desc').value = r.description || '';
+      updateResultPreview();
+      renderIngredientsList();
+    }
+
+    function updateResultPreview() {
+      const id = parseInt(document.getElementById('rc-res-id').value) || 0;
+      const it = items.find(i => i.id === id);
+      document.getElementById('rc-res-name').textContent = it ? it.name : 'Unknown Item';
+    }
+
+    function renderIngredientsList() {
+      const container = document.getElementById('recipe-ingredients-list');
+      container.innerHTML = '';
+      if (!selectedRecipe || !selectedRecipe.ingredients) return;
+      selectedRecipe.ingredients.forEach((ing, idx) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; gap:10px; align-items:center;';
+        const it = items.find(i => i.id === ing.item_id);
+        row.innerHTML = html`
+          <input type="number" style="width:110px;" placeholder="Item ID" value="${ing.item_id}" oninput="selectedRecipe.ingredients[${idx}].item_id=parseInt(this.value)||0; renderIngredientsList();">
+          <input type="number" style="width:80px;" placeholder="Count" value="${ing.count}" oninput="selectedRecipe.ingredients[${idx}].count=parseInt(this.value)||1">
+          <span style="font-size:0.85rem; color:var(--text); flex:1; font-weight:500;">${it ? it.name : 'Item #' + ing.item_id}</span>
+          <button class="btn btn-danger" style="padding:4px 8px;" onclick="selectedRecipe.ingredients.splice(${idx}, 1); renderIngredientsList();">&times;</button>
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    function addIngredientRow() {
+      if (!selectedRecipe) return;
+      if (!selectedRecipe.ingredients) selectedRecipe.ingredients = [];
+      selectedRecipe.ingredients.push({ item_id: 601, count: 1 });
+      renderIngredientsList();
+    }
+
+    function createNewRecipe() {
+      const nextId = recipes.reduce((max, r) => Math.max(max, r.id), 0) + 1;
+      const newR = {
+        id: nextId,
+        name: "New Crafting Recipe",
+        description: "",
+        station: "Workbench",
+        time_seconds: 1.0,
+        result: { item_id: 101, count: 1 },
+        ingredients: [{ item_id: 601, count: 2 }]
+      };
+      recipes.push(newR);
+      selectRecipe(newR);
+      showToast(`Created Recipe #${nextId}`);
+    }
+
+    function duplicateCurrentRecipe() {
+      if (!selectedRecipe) return;
+      const nextId = recipes.reduce((max, r) => Math.max(max, r.id), 0) + 1;
+      const copy = JSON.parse(JSON.stringify(selectedRecipe));
+      copy.id = nextId;
+      copy.name = selectedRecipe.name + " (Copy)";
+      recipes.push(copy);
+      selectRecipe(copy);
+      showToast(`Duplicated Recipe #${nextId}`);
+    }
+
+    function deleteSelectedRecipe() {
+      if (!selectedRecipe) return;
+      if (!confirm(`Delete recipe ${selectedRecipe.name} (#${selectedRecipe.id})?`)) return;
+      recipes = recipes.filter(r => r.id !== selectedRecipe.id);
+      selectedRecipe = null;
+      renderRecipeList();
+      showToast("Recipe deleted");
+    }
+
+    /* ---------------- BLOCKS ---------------- */
+    function renderBlockList() {
+      const q = document.getElementById('block-search').value.toLowerCase();
+      const container = document.getElementById('block-list');
+      container.innerHTML = '';
+      const filtered = blocks.filter(b => b.name.toLowerCase().includes(q) || String(b.id).includes(q));
+      filtered.forEach(b => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (selectedBlock && selectedBlock.id === b.id ? ' selected' : '');
+        div.innerHTML = html`<div><div class="item-title">${b.name}</div><div class="item-subtitle">Tag #${b.id} &bull; Mat ${b.material_id}</div></div>`;
+        div.onclick = () => selectBlock(b);
+        container.appendChild(div);
+      });
+      if (!selectedBlock && filtered.length > 0) selectBlock(filtered[0]);
+    }
+
+    function selectBlock(b) {
+      selectedBlock = b;
+      document.querySelectorAll('#block-list .list-item').forEach(el => el.classList.remove('selected'));
+      renderBlockList();
+
+      document.getElementById('bl-id').value = b.id;
+      document.getElementById('bl-name').value = b.name;
+      document.getElementById('bl-mat').value = b.material_id;
+      document.getElementById('bl-type').value = b.type || 'uniform';
+      document.getElementById('bl-drop').value = b.drop_item_id || 0;
+      document.getElementById('bl-hardness').value = b.hardness || 1;
+      document.getElementById('bl-is-ore').checked = !!b.is_ore;
+      document.getElementById('bl-is-station').checked = !!b.is_station;
+      updateBlockMatSwatch();
+    }
+
+    function updateBlockMatSwatch() {
+      const matId = parseInt(document.getElementById('bl-mat').value) || 0;
+      const p = PALETTE_DATA.find(pal => pal.id === matId);
+      document.getElementById('bl-mat-swatch').style.background = p ? p.css : '#555';
+    }
+
+    function createNewBlock() {
+      const nextId = blocks.reduce((max, b) => Math.max(max, b.id), 0) + 1;
+      const newB = {
+        id: nextId,
+        name: "New Voxel Block",
+        material_id: 1,
+        type: "uniform",
+        drop_item_id: 606,
+        hardness: 2,
+        is_ore: false,
+        is_station: false
+      };
+      blocks.push(newB);
+      selectBlock(newB);
+      showToast(`Created Block Tag #${nextId}`);
+    }
+
+    function duplicateCurrentBlock() {
+      if (!selectedBlock) return;
+      const nextId = blocks.reduce((max, b) => Math.max(max, b.id), 0) + 1;
+      const copy = JSON.parse(JSON.stringify(selectedBlock));
+      copy.id = nextId;
+      copy.name = selectedBlock.name + " (Copy)";
+      blocks.push(copy);
+      selectBlock(copy);
+      showToast(`Duplicated Block Tag #${nextId}`);
+    }
+
+    function deleteSelectedBlock() {
+      if (!selectedBlock) return;
+      if (!confirm(`Delete block ${selectedBlock.name} (Tag #${selectedBlock.id})?`)) return;
+      blocks = blocks.filter(b => b.id !== selectedBlock.id);
+      selectedBlock = null;
+      renderBlockList();
+      showToast("Block deleted");
+    }
+
+    /* ---------------- WORKSTATIONS ---------------- */
+    function renderStationList() {
+      const q = document.getElementById('station-search').value.toLowerCase();
+      const container = document.getElementById('station-list');
+      container.innerHTML = '';
+      const filtered = stations.filter(s => s.name.toLowerCase().includes(q) || String(s.id).includes(q));
+      filtered.forEach(s => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (selectedStation && selectedStation.id === s.id ? ' selected' : '');
+        div.innerHTML = html`<div><div class="item-title">${s.name}</div><div class="item-subtitle">Type: ${s.type} &bull; Tag #${s.block_tag}</div></div>`;
+        div.onclick = () => selectStation(s);
+        container.appendChild(div);
+      });
+      if (!selectedStation && filtered.length > 0) selectStation(filtered[0]);
+    }
+
+    function selectStation(s) {
+      selectedStation = s;
+      document.querySelectorAll('#station-list .list-item').forEach(el => el.classList.remove('selected'));
+      renderStationList();
+
+      document.getElementById('st-id').value = s.id;
+      document.getElementById('st-name').value = s.name;
+      document.getElementById('st-type').value = s.type;
+      document.getElementById('st-tag').value = s.block_tag;
+      document.getElementById('st-model').value = s.model || '';
+      document.getElementById('st-fuel').checked = !!s.fuel_supported;
+      document.getElementById('st-surrogates').value = JSON.stringify(s.surrogate_offsets || []);
+    }
+
+    function createNewStation() {
+      const nextId = stations.reduce((max, s) => Math.max(max, s.id), 0) + 1;
+      const newS = {
+        id: nextId,
+        name: "New Workstation",
+        type: "Workbench",
+        block_tag: 31,
+        model: "workbench.voxb",
+        fuel_supported: false,
+        surrogate_offsets: [[1, 0, 0]]
+      };
+      stations.push(newS);
+      selectStation(newS);
+      showToast(`Created Station #${nextId}`);
+    }
+
+    function deleteSelectedStation() {
+      if (!selectedStation) return;
+      if (!confirm(`Delete station ${selectedStation.name}?`)) return;
+      stations = stations.filter(s => s.id !== selectedStation.id);
+      selectedStation = null;
+      renderStationList();
+      showToast("Station deleted");
+    }
+
+    /* ---------------- MOBS & ENTITIES ---------------- */
+    function renderMobList() {
+      const q = document.getElementById('mob-search').value.toLowerCase();
+      const container = document.getElementById('mob-list');
+      container.innerHTML = '';
+      const filtered = mobs.filter(m => m.name.toLowerCase().includes(q) || String(m.id).includes(q) || m.type_key.toLowerCase().includes(q));
+      filtered.forEach(m => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (selectedMob && selectedMob.id === m.id ? ' selected' : '');
+        div.innerHTML = html`<div><div class="item-title">${m.name}</div><div class="item-subtitle">${m.type_key} &bull; HP: ${m.max_hp}</div></div><span class="badge">${m.ai_type}</span>`;
+        div.onclick = () => selectMob(m);
+        container.appendChild(div);
+      });
+      if (!selectedMob && filtered.length > 0) selectMob(filtered[0]);
+    }
+
+    function selectMob(m) {
+      selectedMob = m;
+      document.querySelectorAll('#mob-list .list-item').forEach(el => el.classList.remove('selected'));
+      renderMobList();
+
+      document.getElementById('mb-id').value = m.id;
+      document.getElementById('mb-name').value = m.name;
+      document.getElementById('mb-key').value = m.type_key;
+      document.getElementById('mb-ai').value = m.ai_type || 'passive';
+      document.getElementById('mb-model').value = m.model || '';
+      document.getElementById('mb-icon').value = m.icon_id || '';
+      document.getElementById('mb-hp').value = m.max_hp || 50;
+      document.getElementById('mb-dmg').value = m.attack_damage || 10;
+      document.getElementById('mb-range').value = m.attack_range || 6.0;
+      document.getElementById('mb-speed').value = m.move_speed || 15.0;
+      document.getElementById('mb-xp').value = m.xp_reward || 10;
+
+      const sr = m.spawn_rules || {};
+      document.getElementById('mb-min-y').value = sr.min_y !== undefined ? sr.min_y : 10;
+      document.getElementById('mb-max-y').value = sr.max_y !== undefined ? sr.max_y : 400;
+      document.getElementById('mb-weight').value = sr.spawn_weight !== undefined ? sr.spawn_weight : 50;
+      document.getElementById('mb-cap').value = sr.max_count !== undefined ? sr.max_count : 20;
+
+      renderMobDropsList();
+    }
+
+    function renderMobDropsList() {
+      const container = document.getElementById('mob-drops-list');
+      container.innerHTML = '';
+      if (!selectedMob || !selectedMob.drops) return;
+      selectedMob.drops.forEach((d, idx) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; gap:8px; align-items:center;';
+        const it = items.find(i => i.id === d.item_id);
+        row.innerHTML = html`
+          <input type="number" style="width:100px;" placeholder="Item ID" value="${d.item_id}" oninput="selectedMob.drops[${idx}].item_id=parseInt(this.value)||0; renderMobDropsList();">
+          <input type="number" step="0.05" min="0" max="1" style="width:80px;" placeholder="Chance" value="${d.chance}" oninput="selectedMob.drops[${idx}].chance=parseFloat(this.value)||0">
+          <input type="number" style="width:60px;" placeholder="Min" value="${d.count_min}" oninput="selectedMob.drops[${idx}].count_min=parseInt(this.value)||1">
+          <input type="number" style="width:60px;" placeholder="Max" value="${d.count_max}" oninput="selectedMob.drops[${idx}].count_max=parseInt(this.value)||1">
+          <span style="font-size:0.85rem; color:var(--text); flex:1; font-weight:500;">${it ? it.name : 'Item #' + d.item_id}</span>
+          <button class="btn btn-danger" style="padding:4px 8px;" onclick="selectedMob.drops.splice(${idx}, 1); renderMobDropsList();">&times;</button>
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    function addMobDropRow() {
+      if (!selectedMob) return;
+      if (!selectedMob.drops) selectedMob.drops = [];
+      selectedMob.drops.push({ item_id: 604, chance: 0.8, count_min: 1, count_max: 2 });
+      renderMobDropsList();
+    }
+
+    function createNewMob() {
+      const nextId = mobs.reduce((max, m) => Math.max(max, m.id), 0) + 1;
+      const newM = {
+        id: nextId,
+        name: "New Creature",
+        type_key: "goblin",
+        model: "rabbit.voxb",
+        icon_id: "icon_407",
+        max_hp: 40.0,
+        attack_damage: 8.0,
+        attack_range: 6.0,
+        attack_speed: 1.0,
+        move_speed: 18.0,
+        ai_type: "aggressive",
+        xp_reward: 20,
+        drops: [{ item_id: 606, chance: 0.75, count_min: 1, count_max: 2 }],
+        spawn_rules: { min_y: 20, max_y: 380, spawn_weight: 40, max_count: 15, light_max: 15 }
+      };
+      mobs.push(newM);
+      selectMob(newM);
+      showToast(`Created Mob #${nextId}`);
+    }
+
+    function deleteSelectedMob() {
+      if (!selectedMob) return;
+      if (!confirm(`Delete mob ${selectedMob.name} (#${selectedMob.id})?`)) return;
+      mobs = mobs.filter(m => m.id !== selectedMob.id);
+      selectedMob = null;
+      renderMobList();
+      showToast("Mob deleted");
+    }
+
+    function openMobInVoxelEditor() {
+      if (!selectedMob) return;
+      const modelName = selectedMob.model;
+      if (!modelName) {
+        alert("This mob has no model file specified!");
+        return;
+      }
+      switchTab('vox-editor');
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        if (b.textContent.includes('3D Voxel')) b.classList.add('active');
+      });
+      loadModelIntoStudio(modelName);
+    }
+
+    /* ---------------- 2D ATLASES & ICONS ---------------- */
+    function renderAtlasList() {
+      const container = document.getElementById('atlas-list');
+      container.innerHTML = '';
+      atlases.forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (selectedAtlas && selectedAtlas.name === a.name ? ' selected' : '');
+        div.innerHTML = html`<div><div class="item-title">${a.name}</div><div class="item-subtitle">${(a.sprites||[]).length} sprites</div></div>`;
+        div.onclick = () => selectAtlas(a);
+        container.appendChild(div);
+      });
+      if (!selectedAtlas && atlases.length > 0) selectAtlas(atlases[0]);
+    }
+
+    function selectAtlas(a) {
+      selectedAtlas = a;
+      document.querySelectorAll('#atlas-list .list-item').forEach(el => el.classList.remove('selected'));
+      renderAtlasList();
+
+      document.getElementById('at-name').value = a.name;
+      document.getElementById('at-desc').value = a.description || '';
+      renderAtlasSprites();
+    }
+
+    function handleIconError(img, id) {
+      img.onerror = null;
+      const cleanId = (id || 'ITEM').replace(/^icon_|^ability_|^effect_/, '').slice(0, 4).toUpperCase();
+      img.src = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><rect width="48" height="48" rx="8" fill="%231e293b"/><text x="24" y="29" font-size="12" font-weight="bold" font-family="sans-serif" fill="%2360a5fa" text-anchor="middle">${cleanId}</text></svg>`;
+    }
+
+    function getSpriteDisplayData(s) {
+      const file = s.file || (s.id.endsWith('.png') ? s.id : `${s.id}.png`);
+      const name = s.name || (items.find(it => it.icon_id === s.id) || {}).name || s.id.replace(/^icon_|^ability_|^effect_/, '').replace(/_/g, ' ');
+      return { file, name };
+    }
+
+    function renderAtlasSprites() {
+      const grid = document.getElementById('atlas-sprites-container');
+      grid.innerHTML = '';
+      if (!selectedAtlas || !selectedAtlas.sprites) return;
+
+      selectedAtlas.sprites.forEach((s, idx) => {
+        const { file, name } = getSpriteDisplayData(s);
+        const card = document.createElement('div');
+        card.className = 'sprite-card';
+        card.innerHTML = html`
+          <div style="width:52px; height:52px; display:flex; align-items:center; justify-content:center; background:#121620; border-radius:6px; overflow:hidden;">
+            <img class="sprite-img" src="/assets/icons/${file}" onerror="handleIconError(this, this.dataset.icon)" data-icon="${s.id}">
+          </div>
+          <div class="sprite-title" title="${name}">${name}</div>
+          <div class="sprite-id">${s.id}</div>
+          <div style="display:flex; gap:4px; margin-top:4px;">
+            <button class="btn btn-panel" style="padding:2px 8px; font-size:0.7rem;" onclick="event.stopPropagation(); editSpriteInAtlas(${idx})">Edit</button>
+            <button class="btn btn-danger" style="padding:2px 8px; font-size:0.7rem;" onclick="event.stopPropagation(); deleteSpriteFromAtlas(${idx})">Del</button>
+          </div>
+        `;
+        card.onclick = () => editSpriteInAtlas(idx);
+        grid.appendChild(card);
+      });
+    }
+
+    function editSpriteInAtlas(idx) {
+      if (!selectedAtlas || !selectedAtlas.sprites || !selectedAtlas.sprites[idx]) return;
+      const s = selectedAtlas.sprites[idx];
+      const newName = prompt("Sprite Display Name:", s.name || s.id);
+      if (newName === null) return;
+      const newFile = prompt("Image filename in /assets/icons/ (e.g. icon_401.png):", s.file || `${s.id}.png`);
+      if (newFile === null) return;
+      s.name = newName.trim();
+      s.file = newFile.trim();
+      renderAtlasSprites();
+      showToast(`Updated sprite '${s.id}'`);
+    }
+
+    function createNewAtlas() {
+      const name = prompt("Enter new atlas name (e.g. equipment):");
+      if (!name) return;
+      const newA = {
+        name: name.trim().toLowerCase(),
+        description: "Custom sprite atlas",
+        file: name.trim().toLowerCase() + ".png", item_size: 32,
+        sprites: []
+      };
+      atlases.push(newA);
+      selectAtlas(newA);
+      showToast(`Created Atlas '${name}'`);
+    }
+
+    function deleteSelectedAtlas() {
+      if (!selectedAtlas) return;
+      if (!confirm(`Delete atlas ${selectedAtlas.name}?`)) return;
+      atlases = atlases.filter(a => a.name !== selectedAtlas.name);
+      selectedAtlas = null;
+      renderAtlasList();
+      showToast("Atlas deleted");
+    }
+
+    function addNewSpriteToAtlas() {
+      if (!selectedAtlas) return;
+      const id = prompt("Sprite string ID (e.g. icon_801 or skill_fire):");
+      if (!id) return;
+      const cleanId = id.trim();
+      const defaultName = cleanId.replace(/^icon_|^ability_|^effect_/, '').replace(/_/g, ' ');
+      const name = prompt("Display name:", defaultName) || cleanId;
+      const file = prompt("Image filename in /assets/icons/ (e.g. icon_801.png):", `${cleanId}.png`) || `${cleanId}.png`;
+
+      if (!selectedAtlas.sprites) selectedAtlas.sprites = [];
+      selectedAtlas.sprites.push({ id: cleanId, name: name.trim(), file: file.trim(), x: 0, y: 0, w: 32, h: 32 });
+      renderAtlasSprites();
+      showToast(`Added sprite ${cleanId}`);
+    }
+
+    function deleteSpriteFromAtlas(idx) {
+      if (!selectedAtlas || !selectedAtlas.sprites) return;
+      selectedAtlas.sprites.splice(idx, 1);
+      renderAtlasSprites();
+    }
+
+    async function uploadIconFile(input) {
+      if (!input.files || input.files.length === 0) return;
+      const file = input.files[0];
+      const filename = file.name;
+
+      const reader = new FileReader();
+      reader.onload = async function(e) {
+        const base64Data = e.target.result;
+        try {
+          const res = await request('/api/assets/upload-icon', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename, data: base64Data })
+          }).then(r => r.json());
+
+          if (res.status === 'ok') {
+            showToast(`Uploaded ${filename}!`);
+            if (selectedAtlas) {
+              const spriteId = filename.replace(/\.[^/.]+$/, "");
+              const size = selectedAtlas.item_size || 32;
+              selectedAtlas.sprites.push({ id: spriteId, name: spriteId, file: filename, x: 0, y: 0, w: size, h: size });
+              renderAtlasSprites();
+            }
+          }
+        } catch (err) {
+          alert("Upload error: " + err.message);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function resolveIconFilename(ref) {
+      if (!ref) return 'silhouette.png';
+      // Look up in atlases
+      for (const a of atlases) {
+        for (const s of (a.sprites || [])) {
+          if (s.id === ref || `${a.name}:${s.id}` === ref) {
+            return s.file;
+          }
+        }
+      }
+      if (ref.includes('.png') || ref.includes('.svg')) return ref;
+      return `${ref}.png`;
+    }
+
+    function openIconPicker(targetInputId) {
+      iconPickerTargetInput = document.getElementById(targetInputId);
+      document.getElementById('modal-icon-picker').classList.add('active');
+      renderIconPickerList();
+    }
+
+    function renderIconPickerList() {
+      const q = document.getElementById('icon-picker-search').value.toLowerCase();
+      const grid = document.getElementById('icon-picker-grid');
+      grid.innerHTML = '';
+
+      atlases.forEach(a => {
+        (a.sprites || []).forEach(s => {
+          const { file, name } = getSpriteDisplayData(s);
+          if (name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q) || file.toLowerCase().includes(q)) {
+            const card = document.createElement('div');
+            card.className = 'sprite-card';
+            card.innerHTML = html`
+              <div style="width:52px; height:52px; display:flex; align-items:center; justify-content:center; background:#121620; border-radius:6px; overflow:hidden;">
+                <img class="sprite-img" src="/assets/icons/${file}" onerror="handleIconError(this, this.dataset.icon)" data-icon="${s.id}">
+              </div>
+              <div class="sprite-title" title="${name}">${name}</div>
+              <div class="sprite-id">${s.id}</div>
+            `;
+            card.onclick = () => {
+              if (iconPickerTargetInput) {
+                iconPickerTargetInput.value = s.id;
+                iconPickerTargetInput.dispatchEvent(new Event('input'));
+              }
+              closeModals();
+            };
+            grid.appendChild(card);
+          }
+        });
+      });
+    }
+
+    function closeModals() {
+      document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('active'));
+    }
+
+    /* ---------------- 3D VOXEL EDITOR STUDIO ---------------- */
+    let voxelScene, voxelCamera, voxelRenderer, voxelControls;
+    let voxelInstMesh = null, voxelGhostMesh = null, voxelGridHelper = null, voxelBoxHelper = null;
+    let groundPlaneMesh = null;
+    let activeTool = 'draw'; // 'draw', 'erase', 'paint', 'pick'
+    let activeMatId = 1; // Stone
+    let currentModelName = null;
+    let currentVoxelData = null; // { sx, sy, sz, px, py, pz, type, clips: { [name]: [Uint8Array] } }
+    let activeClipName = "default";
+    let activeFrameIdx = 0;
+    let voxelAnimInterval = null;
+    let isVoxelPlaying = false;
+    let raycaster = new THREE.Raycaster();
+    let mousePos = new THREE.Vector2();
+    let isMouseDown = false;
+    let modelFilesList = [];
+
+    function initVoxelPaletteUI() {
+      const bar = document.getElementById('palette-swatch-bar');
+      bar.innerHTML = '';
+      PALETTE_DATA.forEach(p => {
+        if (p.id === 0) return;
+        const swatch = document.createElement('div');
+        swatch.className = 'color-swatch' + (p.id === activeMatId ? ' active' : '');
+        swatch.style.background = p.css;
+        swatch.title = `#${p.id} - ${p.name}`;
+        swatch.onclick = () => {
+          activeMatId = p.id;
+          document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
+          swatch.classList.add('active');
+        };
+        bar.appendChild(swatch);
+      });
+    }
+
+    async function populateModelDropdowns() {
+      const models = await request('/api/assets/models').then(r => r.json()).catch(() => []);
+      modelFilesList = models;
+      const datalist = document.getElementById('models-datalist');
+      if (datalist) {
+        datalist.innerHTML = '';
+        models.forEach(m => {
+          const opt = document.createElement('option');
+          opt.value = m.name;
+          datalist.appendChild(opt);
+        });
+      }
+      renderVoxelModelList();
+    }
+
+    function openModelInVoxelEditor(modelName) {
+      if (!modelName) {
+        alert("Please select or enter a .voxb model name!");
+        return;
+      }
+      switchTab('vox-editor');
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        if (b.textContent.includes('3D Voxel')) b.classList.add('active');
+      });
+      loadModelIntoStudio(modelName);
+    }
+
+    function renderVoxelModelList() {
+      const q = document.getElementById('voxel-model-search').value.toLowerCase();
+      const container = document.getElementById('voxel-model-list');
+      container.innerHTML = '';
+      const filtered = modelFilesList.filter(m => m.name.toLowerCase().includes(q));
+      filtered.forEach(m => {
+        const div = document.createElement('div');
+        div.className = 'list-item' + (currentModelName === m.name ? ' selected' : '');
+        div.innerHTML = html`<div><div class="item-title">${m.name}</div><div class="item-subtitle">${(m.size/1024).toFixed(1)} KB</div></div>`;
+        div.onclick = () => loadModelIntoStudio(m.name);
+        container.appendChild(div);
+      });
+      if (!currentModelName && filtered.length > 0 && voxelRenderer) {
+        loadModelIntoStudio(filtered[0].name);
+      }
+    }
+
+    function initVoxelStudio() {
+      const canvas = document.getElementById('voxel-canvas');
+      voxelScene = new THREE.Scene();
+      voxelScene.background = new THREE.Color(0x0e1118);
+
+      voxelCamera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
+      voxelCamera.position.set(24, 24, 32);
+
+      voxelRenderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+      voxelRenderer.setPixelRatio(window.devicePixelRatio);
+
+      voxelControls = new THREE.OrbitControls(voxelCamera, canvas);
+      voxelControls.enableDamping = true;
+      voxelControls.enablePan = true;
+      voxelControls.screenSpacePanning = true;
+      voxelControls.panSpeed = 1.2;
+      voxelControls.zoomSpeed = 1.2;
+      // Left click reserved for voxel tools! Middle click PAN, Right click ROTATE
+      voxelControls.mouseButtons = {
+        LEFT: THREE.MOUSE.NONE,
+        MIDDLE: THREE.MOUSE.PAN,
+        RIGHT: THREE.MOUSE.ROTATE
+      };
+
+      // Prevent browser autoscroll cursor when pressing middle mouse button
+      canvas.addEventListener('mousedown', (e) => {
+        if (e.button === 1) e.preventDefault();
+      });
+
+      // Keyboard WASD & Arrow keys camera translation / panning
+      window.addEventListener('keydown', (e) => {
+        const voxTab = document.getElementById('tab-vox-editor');
+        if (!voxTab || !voxTab.classList.contains('active')) return;
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        const panStep = 1.5;
+        const camRight = new THREE.Vector3();
+        const camUp = new THREE.Vector3();
+        voxelCamera.matrix.extractBasis(camRight, camUp, new THREE.Vector3());
+        if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+          voxelControls.target.addScaledVector(camRight, -panStep);
+          voxelCamera.position.addScaledVector(camRight, -panStep);
+        } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+          voxelControls.target.addScaledVector(camRight, panStep);
+          voxelCamera.position.addScaledVector(camRight, panStep);
+        } else if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
+          voxelControls.target.addScaledVector(camUp, panStep);
+          voxelCamera.position.addScaledVector(camUp, panStep);
+        } else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
+          voxelControls.target.addScaledVector(camUp, -panStep);
+          voxelCamera.position.addScaledVector(camUp, -panStep);
+        }
+      });
+
+      voxelGridHelper = new THREE.GridHelper(48, 48, 0x2e384d, 0x182030);
+      voxelScene.add(voxelGridHelper);
+
+      // Invisible plane for ground-level raycast placement
+      const planeGeo = new THREE.PlaneGeometry(100, 100);
+      planeGeo.rotateX(-Math.PI / 2);
+      const planeMat = new THREE.MeshBasicMaterial({ visible: false });
+      groundPlaneMesh = new THREE.Mesh(planeGeo, planeMat);
+      voxelScene.add(groundPlaneMesh);
+
+      const amb = new THREE.AmbientLight(0xffffff, 0.7);
+      voxelScene.add(amb);
+      const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+      dir.position.set(30, 50, 30);
+      voxelScene.add(dir);
+
+      // Interactive mouse events on canvas
+      canvas.addEventListener('pointerdown', onCanvasPointerDown);
+
+      function loop() {
+        requestAnimationFrame(loop);
+        voxelControls.update();
+        voxelRenderer.render(voxelScene, voxelCamera);
+      }
+      loop();
+    }
+
+    function onVoxelEditorTabActive() {
+      const container = document.querySelector('.voxel-viewport-container');
+      const canvas = document.getElementById('voxel-canvas');
+      const w = container.clientWidth;
+      const h = container.clientHeight - 48 - 54; // subtract toolbars
+      voxelCamera.aspect = w / h;
+      voxelCamera.updateProjectionMatrix();
+      voxelRenderer.setSize(w, h);
+    }
+
+    let loadSequence = 0;
+    async function loadModelIntoStudio(modelName) {
+      const ticket = ++loadSequence;
+      const buf = await request('/api/model/' + encodeURIComponent(modelName)).then(r => r.arrayBuffer());
+      if (ticket !== loadSequence) return;
+      currentModelName = modelName;
+      renderVoxelModelList();
+      parseVoxbToStudio(buf);
+    }
+
+    function parseVoxbToStudio(buffer) {
+      const view = new DataView(buffer);
+      const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+      if (magic !== 'VOXB') {
+        alert("Invalid VOXB file format!");
+        return;
+      }
+      const version = view.getUint8(4);
+      const type = view.getUint8(5);
+      const sx = view.getUint8(6), sy = view.getUint8(7), sz = view.getUint8(8);
+      const px = view.getUint8(9), py = view.getUint8(10), pz = view.getUint8(11);
+
+      let offset = 12;
+      const clips = Object.create(null);
+      const frameSize = sx * sy * sz;
+
+      if (type === 0) {
+        const numFrames = view.getUint16(offset, true);
+        offset += 2;
+        const frames = [];
+        for (let f = 0; f < numFrames; ++f) {
+          const raw = new Uint8Array(buffer, offset, frameSize);
+          const copy = new Uint8Array(raw); // mutable clone
+          offset += frameSize;
+          frames.push(copy);
+        }
+        clips["default"] = frames;
+      } else {
+        const numClips = view.getUint8(offset++);
+        for (let c = 0; c < numClips; ++c) {
+          const nameLen = view.getUint8(offset++);
+          const clipName = new TextDecoder("utf-8", {fatal:true}).decode(new Uint8Array(buffer, offset, nameLen));
+          offset += nameLen;
+          const numFrames = view.getUint16(offset, true);
+          offset += 2;
+          const frames = [];
+          for (let f = 0; f < numFrames; ++f) {
+            const raw = new Uint8Array(buffer, offset, frameSize);
+            const copy = new Uint8Array(raw);
+            offset += frameSize;
+            frames.push(copy);
+          }
+          clips[clipName] = frames;
+        }
+      }
+
+      currentVoxelData = { sx, sy, sz, px, py, pz, type, clips };
+      activeClipName = Object.keys(clips)[0] || "default";
+      activeFrameIdx = 0;
+
+      // Update specs panel
+      document.getElementById('voxel-model-stats').innerHTML = html`
+        <b>File:</b> ${currentModelName}<br>
+        <b>Dims:</b> ${sx} &times; ${sy} &times; ${sz}<br>
+        <b>Pivot:</b> [${px}, ${py}, ${pz}]<br>
+        <b>Type:</b> ${type === 0 ? 'Block' : 'Skeletal'}<br>
+        <b>Clips:</b> ${Object.keys(clips).length}
+      `;
+
+      // Update clip UI
+      const clipSel = document.getElementById('voxel-clip-select');
+      clipSel.innerHTML = '';
+      Object.keys(clips).forEach(name => {
+        const opt = document.createElement('option');
+        opt.value = name; opt.textContent = name;
+        clipSel.appendChild(opt);
+      });
+      clipSel.value = activeClipName;
+      document.getElementById('clip-control-group').style.display = type === 0 ? 'none' : 'flex';
+
+      updateBoundsHelper();
+      resetVoxelCamera();
+      renderFramePills();
+      renderActiveVoxelFrame();
+    }
+
+    function releaseMesh(mesh) {
+      voxelScene.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+      mesh.dispose?.();
+    }
+
+    function updateBoundsHelper() {
+      if (voxelBoxHelper) releaseMesh(voxelBoxHelper);
+      if (!currentVoxelData) return;
+      const { sx, sy, sz, px, py, pz } = currentVoxelData;
+      const geom = new THREE.BoxGeometry(sx, sy, sz);
+      const edges = new THREE.EdgesGeometry(geom);
+      geom.dispose();
+      voxelBoxHelper = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x3b82f6, opacity: 0.4, transparent: true }));
+      voxelBoxHelper.position.set(sx / 2 - px, sy / 2 - py, sz / 2 - pz);
+      voxelScene.add(voxelBoxHelper);
+    }
+
+    function renderFramePills() {
+      const container = document.getElementById('frame-pills-container');
+      container.innerHTML = '';
+      if (!currentVoxelData || !currentVoxelData.clips[activeClipName]) return;
+      const frames = currentVoxelData.clips[activeClipName];
+
+      frames.forEach((_, idx) => {
+        const pill = document.createElement('div');
+        pill.className = 'frame-pill' + (idx === activeFrameIdx ? ' active' : '');
+        pill.textContent = `F${idx + 1}`;
+        pill.onclick = () => {
+          activeFrameIdx = idx;
+          renderFramePills();
+          renderActiveVoxelFrame();
+        };
+        container.appendChild(pill);
+      });
+    }
+
+    function renderActiveVoxelFrame() {
+      if (!currentVoxelData || !currentVoxelData.clips[activeClipName]) return;
+      const frames = currentVoxelData.clips[activeClipName];
+      const voxels = frames[activeFrameIdx % frames.length];
+      const { sx, sy, sz, px, py, pz } = currentVoxelData;
+
+      if (voxelInstMesh) { releaseMesh(voxelInstMesh); voxelInstMesh = null; }
+      if (voxelGhostMesh) { releaseMesh(voxelGhostMesh); voxelGhostMesh = null; }
+
+      // 1. Ghost Onion Skinning (Frame - 1)
+      const showOnion = document.getElementById('onion-skin-toggle').checked;
+      if (showOnion && activeFrameIdx > 0) {
+        const prevVox = frames[activeFrameIdx - 1];
+        let ghostCount = 0;
+        for (let i = 0; i < prevVox.length; ++i) if (prevVox[i] !== 0) ghostCount++;
+        if (ghostCount > 0) {
+          const gGeo = new THREE.BoxGeometry(0.98, 0.98, 0.98);
+          const gMat = new THREE.MeshBasicMaterial({ color: 0x60a5fa, wireframe: true, transparent: true, opacity: 0.25 });
+          voxelGhostMesh = new THREE.InstancedMesh(gGeo, gMat, ghostCount);
+          const dummy = new THREE.Object3D();
+          let gIdx = 0;
+          for (let z = 0; z < sz; ++z) {
+            for (let y = 0; y < sy; ++y) {
+              for (let x = 0; x < sx; ++x) {
+                const idx = x + y * sx + z * sx * sy;
+                if (prevVox[idx] !== 0) {
+                  dummy.position.set(x - px, y - py, z - pz);
+                  dummy.updateMatrix();
+                  voxelGhostMesh.setMatrixAt(gIdx++, dummy.matrix);
+                }
+              }
+            }
+          }
+          voxelGhostMesh.instanceMatrix.needsUpdate = true;
+          voxelScene.add(voxelGhostMesh);
+        }
+      }
+
+      // 2. Active Frame Voxels
+      let solidCount = 0;
+      for (let i = 0; i < voxels.length; ++i) if (voxels[i] !== 0) solidCount++;
+      if (solidCount === 0) return;
+
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      const mat = new THREE.MeshLambertMaterial({ vertexColors: false });
+      voxelInstMesh = new THREE.InstancedMesh(geo, mat, solidCount);
+
+      const dummy = new THREE.Object3D();
+      const col = new THREE.Color();
+      let instIdx = 0;
+
+      for (let z = 0; z < sz; ++z) {
+        for (let y = 0; y < sy; ++y) {
+          for (let x = 0; x < sx; ++x) {
+            const idx = x + y * sx + z * sx * sy;
+            const matId = voxels[idx];
+            if (matId !== 0) {
+              dummy.position.set(x - px, y - py, z - pz);
+              dummy.updateMatrix();
+              voxelInstMesh.setMatrixAt(instIdx, dummy.matrix);
+
+              const p = PALETTE_DATA.find(pal => pal.id === matId);
+              col.setHex(p ? p.hex : 0xcccccc);
+              voxelInstMesh.setColorAt(instIdx, col);
+              instIdx++;
+            }
+          }
+        }
+      }
+      voxelInstMesh.instanceMatrix.needsUpdate = true;
+      if (voxelInstMesh.instanceColor) voxelInstMesh.instanceColor.needsUpdate = true;
+      voxelScene.add(voxelInstMesh);
+    }
+
+    function setVoxelTool(tool) {
+      activeTool = tool;
+      document.querySelectorAll('.tool-group .tool-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('tool-' + tool).classList.add('active');
+    }
+
+    function onCanvasPointerDown(e) {
+      if (e.button !== 0) return; // Only process left clicks
+      if (!currentVoxelData || !currentVoxelData.clips[activeClipName]) return;
+
+      const canvas = document.getElementById('voxel-canvas');
+      const rect = canvas.getBoundingClientRect();
+      mousePos.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mousePos.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(mousePos, voxelCamera);
+
+      const targets = [];
+      if (voxelInstMesh) targets.push(voxelInstMesh);
+      targets.push(groundPlaneMesh);
+
+      const intersects = raycaster.intersectObjects(targets, false);
+      if (intersects.length === 0) return;
+
+      const hit = intersects[0];
+      const { sx, sy, sz, px, py, pz } = currentVoxelData;
+      const frames = currentVoxelData.clips[activeClipName];
+      const voxels = frames[activeFrameIdx];
+
+      if (hit.object === voxelInstMesh) {
+        // Calculate coordinates of the clicked voxel
+        const point = hit.point;
+        const norm = hit.face.normal;
+
+        const targetX = Math.round(point.x - norm.x * 0.5 + px);
+        const targetY = Math.round(point.y - norm.y * 0.5 + py);
+        const targetZ = Math.round(point.z - norm.z * 0.5 + pz);
+
+        if (activeTool === 'erase') {
+          if (targetX >= 0 && targetX < sx && targetY >= 0 && targetY < sy && targetZ >= 0 && targetZ < sz) {
+            voxels[targetX + targetY * sx + targetZ * sx * sy] = 0;
+            renderActiveVoxelFrame();
+          }
+        } else if (activeTool === 'paint') {
+          if (targetX >= 0 && targetX < sx && targetY >= 0 && targetY < sy && targetZ >= 0 && targetZ < sz) {
+            voxels[targetX + targetY * sx + targetZ * sx * sy] = activeMatId;
+            renderActiveVoxelFrame();
+          }
+        } else if (activeTool === 'pick') {
+          if (targetX >= 0 && targetX < sx && targetY >= 0 && targetY < sy && targetZ >= 0 && targetZ < sz) {
+            const picked = voxels[targetX + targetY * sx + targetZ * sx * sy];
+            if (picked !== 0) {
+              activeMatId = picked;
+              document.querySelectorAll('.color-swatch').forEach(s => {
+                s.classList.toggle('active', s.title.startsWith(`#${picked} `));
+              });
+              setVoxelTool('draw');
+            }
+          }
+        } else if (activeTool === 'draw') {
+          // Place adjacent along normal
+          const placeX = Math.round(point.x + norm.x * 0.5 + px);
+          const placeY = Math.round(point.y + norm.y * 0.5 + py);
+          const placeZ = Math.round(point.z + norm.z * 0.5 + pz);
+
+          if (placeX >= 0 && placeX < sx && placeY >= 0 && placeY < sy && placeZ >= 0 && placeZ < sz) {
+            voxels[placeX + placeY * sx + placeZ * sx * sy] = activeMatId;
+            renderActiveVoxelFrame();
+          }
+        }
+      } else if (hit.object === groundPlaneMesh && activeTool === 'draw') {
+        // Place base voxel on ground plane
+        const placeX = Math.round(hit.point.x + px);
+        const placeY = 0;
+        const placeZ = Math.round(hit.point.z + pz);
+
+        if (placeX >= 0 && placeX < sx && placeZ >= 0 && placeZ < sz) {
+          voxels[placeX + placeY * sx + placeZ * sx * sy] = activeMatId;
+          renderActiveVoxelFrame();
+        }
+      }
+    }
+
+    function addEmptyFrame() {
+      if (!currentVoxelData || !currentVoxelData.clips[activeClipName]) return;
+      const { sx, sy, sz } = currentVoxelData;
+      const frame = new Uint8Array(sx * sy * sz);
+      currentVoxelData.clips[activeClipName].push(frame);
+      activeFrameIdx = currentVoxelData.clips[activeClipName].length - 1;
+      renderFramePills();
+      renderActiveVoxelFrame();
+    }
+
+    function duplicateActiveFrame() {
+      if (!currentVoxelData || !currentVoxelData.clips[activeClipName]) return;
+      const frames = currentVoxelData.clips[activeClipName];
+      const cur = frames[activeFrameIdx];
+      const clone = new Uint8Array(cur);
+      frames.splice(activeFrameIdx + 1, 0, clone);
+      activeFrameIdx++;
+      renderFramePills();
+      renderActiveVoxelFrame();
+    }
+
+    function deleteActiveFrame() {
+      if (!currentVoxelData || !currentVoxelData.clips[activeClipName]) return;
+      const frames = currentVoxelData.clips[activeClipName];
+      if (frames.length <= 1) {
+        alert("A clip must have at least one frame!");
+        return;
+      }
+      frames.splice(activeFrameIdx, 1);
+      if (activeFrameIdx >= frames.length) activeFrameIdx = frames.length - 1;
+      renderFramePills();
+      renderActiveVoxelFrame();
+    }
+
+    function onClipChanged() {
+      activeClipName = document.getElementById('voxel-clip-select').value;
+      activeFrameIdx = 0;
+      renderFramePills();
+      renderActiveVoxelFrame();
+    }
+
+    function addNewClipPrompt() {
+      if (!currentVoxelData) return;
+      const name = prompt("Clip name (e.g. walk, attack):");
+      if (!name) return;
+      const { sx, sy, sz } = currentVoxelData;
+      if (Object.hasOwn(currentVoxelData.clips, name) || new TextEncoder().encode(name).length > 255) return alert("Choose a unique name up to 255 bytes");
+      currentVoxelData.clips[name] = [new Uint8Array(sx * sy * sz)];
+      activeClipName = name;
+
+      const clipSel = document.getElementById('voxel-clip-select');
+      const opt = document.createElement('option');
+      opt.value = name; opt.textContent = name;
+      clipSel.appendChild(opt);
+      clipSel.value = name;
+
+      activeFrameIdx = 0;
+      renderFramePills();
+      renderActiveVoxelFrame();
+    }
+
+    function toggleVoxelPlayback() {
+      isVoxelPlaying = !isVoxelPlaying;
+      document.getElementById('voxel-play-btn').textContent = isVoxelPlaying ? 'Pause' : 'Play';
+      if (isVoxelPlaying) {
+        voxelAnimInterval = setInterval(() => {
+          if (!currentVoxelData || !currentVoxelData.clips[activeClipName]) return;
+          const frames = currentVoxelData.clips[activeClipName];
+          activeFrameIdx = (activeFrameIdx + 1) % frames.length;
+          renderFramePills();
+          renderActiveVoxelFrame();
+        }, 120);
+      } else {
+        clearInterval(voxelAnimInterval);
+      }
+    }
+
+    function resetVoxelCamera() {
+      if (!currentVoxelData || !voxelCamera) return;
+      const {sx,sy,sz,px,py,pz} = currentVoxelData;
+      voxelControls.target.set(sx / 2 - px, sy / 2 - py, sz / 2 - pz);
+      const distance = Math.hypot(sx,sy,sz) * 1.4 / Math.min(1, voxelCamera.aspect);
+      voxelCamera.position.set(24, 24, 32).setLength(distance).add(voxelControls.target);
+      voxelCamera.far = Math.max(1000, distance * 3);
+      voxelCamera.updateProjectionMatrix();
+      voxelControls.update();
+    }
+
+    function toggleVoxelGrid() {
+      voxelGridHelper.visible = !voxelGridHelper.visible;
+      document.getElementById('btn-toggle-grid').classList.toggle('btn-active', voxelGridHelper.visible);
+    }
+
+    function toggleVoxelBounds() {
+      if (voxelBoxHelper) {
+        voxelBoxHelper.visible = !voxelBoxHelper.visible;
+        document.getElementById('btn-toggle-box').classList.toggle('btn-active', voxelBoxHelper.visible);
+      }
+    }
+
+    function openNewModelModal() {
+      document.getElementById('modal-new-model').classList.add('active');
+    }
+
+    async function confirmCreateNewModel() {
+      let name = document.getElementById('nm-name').value.trim();
+      if (!name) { alert("Please specify a model name!"); return; }
+      if (!name.endsWith(".voxb")) name += ".voxb";
+
+      const sx = parseInt(document.getElementById('nm-sx').value) || 16;
+      const sy = parseInt(document.getElementById('nm-sy').value) || 16;
+      const sz = parseInt(document.getElementById('nm-sz').value) || 16;
+      const type = parseInt(document.getElementById('nm-type').value) || 0;
+      const px = Math.floor(sx / 2);
+      const py = 0;
+      const pz = Math.floor(sz / 2);
+
+      if (![sx,sy,sz].every(x => x > 0 && x <= 255)) return alert("Dimensions must be 1–255");
+      if (modelFilesList.some(m => m.name === name)) return alert("Choose a new model name");
+      const frameSize = sx * sy * sz;
+      const emptyFrame = new Uint8Array(frameSize);
+
+      const newModel = {
+        sx, sy, sz, px, py, pz, type,
+        clips: type === 0 ? { "default": [emptyFrame] } : { "idle": [emptyFrame] }
+      };
+
+      const previous = [currentModelName, currentVoxelData];
+      currentModelName = name;
+      currentVoxelData = newModel;
+
+      closeModals();
+      if (!await saveCurrentVoxelModel()) {
+        [currentModelName, currentVoxelData] = previous;
+        return;
+      }
+      await populateModelDropdowns();
+      loadModelIntoStudio(name);
+    }
+
+    function serializeVoxb(model) {
+      const { sx, sy, sz, px, py, pz, type, clips } = model;
+      const frameSize = sx * sy * sz;
+      const tracks = Object.entries(clips);
+      if (!tracks.length || tracks.length > 255) throw Error("Invalid clip count");
+      for (const [name,frames] of tracks) {
+        if (new TextEncoder().encode(name).length > 255 || !frames.length || frames.length > 65535 ||
+            frames.some(f => f.length !== frameSize)) throw Error("Invalid animation: " + name);
+      }
+      let totalBytes = 12;
+
+      if (type === 0) {
+        const frames = clips["default"] || [new Uint8Array(frameSize)];
+        totalBytes += 2 + frames.length * frameSize;
+      } else {
+        totalBytes += 1; // num_clips
+        for (const [cName, frames] of Object.entries(clips)) {
+          const nameBytes = new TextEncoder().encode(cName);
+          totalBytes += 1 + nameBytes.length + 2 + frames.length * frameSize;
+        }
+      }
+
+      if (totalBytes > 33554432) throw Error("Maximum model size is 32 MiB");
+      const buffer = new ArrayBuffer(totalBytes);
+      const view = new DataView(buffer);
+      const bytes = new Uint8Array(buffer);
+
+      // Magic 'VOXB'
+      bytes[0] = 0x56; bytes[1] = 0x4F; bytes[2] = 0x58; bytes[3] = 0x42;
+      bytes[4] = 1; // version
+      bytes[5] = type;
+      bytes[6] = sx; bytes[7] = sy; bytes[8] = sz;
+      bytes[9] = px; bytes[10] = py; bytes[11] = pz;
+
+      let offset = 12;
+      if (type === 0) {
+        const frames = clips["default"] || [new Uint8Array(frameSize)];
+        view.setUint16(offset, frames.length, true);
+        offset += 2;
+        for (const f of frames) {
+          bytes.set(f, offset);
+          offset += frameSize;
+        }
+      } else {
+        const entries = Object.entries(clips);
+        bytes[offset++] = entries.length;
+        for (const [cName, frames] of entries) {
+          const nameBytes = new TextEncoder().encode(cName);
+          bytes[offset++] = nameBytes.length;
+          bytes.set(nameBytes, offset);
+          offset += nameBytes.length;
+          view.setUint16(offset, frames.length, true);
+          offset += 2;
+          for (const f of frames) {
+            bytes.set(f, offset);
+            offset += frameSize;
+          }
+        }
+      }
+      return buffer;
+    }
+
+    async function saveCurrentVoxelModel() {
+      if (!currentModelName || !currentVoxelData) return;
+      try {
+        const buf = serializeVoxb(currentVoxelData);
+        const res = await request('/api/model/' + encodeURIComponent(currentModelName), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: buf
+        }).then(r => r.json());
+
+        if (res.status === 'ok') {
+          showToast(`Saved ${currentModelName} to disk!`);
+          return true;
+        } else {
+          alert("Save error: " + res.message);
+        }
+      } catch (err) {
+        alert("Error saving model: " + err.message);
+      }
+    }
+
+    async function deleteCurrentVoxelModel() {
+      if (!currentModelName) return;
+      if (!confirm(`Permanently delete ${currentModelName} from disk?`)) return;
+      try {
+        const res = await request('/api/assets/delete-model/' + encodeURIComponent(currentModelName), {
+          method: 'POST'
+        }).then(r => r.json());
+        if (res.status === 'ok') {
+          showToast(`Deleted ${currentModelName}`);
+          loadSequence++;
+          if (isVoxelPlaying) toggleVoxelPlayback();
+          if (voxelInstMesh) { releaseMesh(voxelInstMesh); voxelInstMesh = null; }
+          if (voxelGhostMesh) { releaseMesh(voxelGhostMesh); voxelGhostMesh = null; }
+          if (voxelBoxHelper) { releaseMesh(voxelBoxHelper); voxelBoxHelper = null; }
+          document.getElementById('voxel-model-stats').textContent = "";
+          document.getElementById('frame-pills-container').textContent = "";
+          document.getElementById('voxel-clip-select').textContent = "";
+          currentModelName = null;
+          currentVoxelData = null;
+          await populateModelDropdowns();
+        }
+      } catch (err) {
+        alert("Error: " + err.message);
+      }
+    }
+
+    /* ---------------- WORLD GEN & CONTROLS ---------------- */
+    function numberField(id, integer) {
+      const field = document.getElementById(id);
+      const value = Number(field.value);
+      if (!field.value.trim() || !Number.isFinite(value) || (integer && !Number.isSafeInteger(value))) {
+        field.focus();
+        throw Error('Invalid numeric field ' + id);
+      }
+      return value;
+    }
+
+    function populateWorldGenForm() {
+      document.getElementById('wg-seed').value = worldGen.seed !== undefined ? worldGen.seed : 1337;
+      document.getElementById('wg-range').value = worldGen.region_range !== undefined ? worldGen.region_range : 2;
+      document.getElementById('wg-water').value = worldGen.water_level !== undefined ? worldGen.water_level : 300;
+      document.getElementById('wg-mt-radius').value = worldGen.mountain_radius !== undefined ? worldGen.mountain_radius : 200.0;
+      document.getElementById('wg-base-h').value = worldGen.base_terrain_height !== undefined ? worldGen.base_terrain_height : 300.0;
+      document.getElementById('wg-cave-lake').value = (worldGen.cave && worldGen.cave.lake_water_y) ?? 14;
+
+      const ores = worldGen.ores ?? {};
+      const coal = ores.coal ?? {};
+      document.getElementById('wg-coal-min').value = coal.min_y ?? 60;
+      document.getElementById('wg-coal-max').value = coal.max_y ?? 430;
+      document.getElementById('wg-coal-th').value = coal.threshold ?? 0.60;
+
+      const iron = ores.iron ?? {};
+      document.getElementById('wg-iron-min').value = iron.min_y ?? 15;
+      document.getElementById('wg-iron-max').value = iron.max_y ?? 280;
+      document.getElementById('wg-iron-th').value = iron.threshold ?? 0.63;
+
+      const gold = ores.gold ?? {};
+      document.getElementById('wg-gold-min').value = gold.min_y ?? 4;
+      document.getElementById('wg-gold-max').value = gold.max_y ?? 85;
+      document.getElementById('wg-gold-th').value = gold.threshold ?? 0.68;
+    }
+
+    async function saveWorldGenConfig() {
+      if (!datasetsLoaded) throw Error("Datasets did not load");
+      worldGen.seed = numberField('wg-seed', true);
+      worldGen.region_range = numberField('wg-range', true);
+      worldGen.water_level = numberField('wg-water', true);
+      worldGen.mountain_radius = numberField('wg-mt-radius', false);
+      worldGen.base_terrain_height = numberField('wg-base-h', false);
+
+      if (!worldGen.cave) worldGen.cave = {};
+      worldGen.cave.lake_water_y = numberField('wg-cave-lake', true);
+      worldGen.cave.threshold_tubes ??= 0.040;
+      worldGen.cave.threshold_cheese ??= 0.42;
+      worldGen.cave.frequency ??= 0.030;
+
+      if (!worldGen.ores) worldGen.ores = {};
+      worldGen.ores.coal = {
+        ...worldGen.ores.coal,
+        min_y: numberField('wg-coal-min', true),
+        max_y: numberField('wg-coal-max', true),
+        threshold: numberField('wg-coal-th', false),
+        frequency: worldGen.ores.coal?.frequency ?? 0.06
+      };
+      worldGen.ores.iron = {
+        ...worldGen.ores.iron,
+        min_y: numberField('wg-iron-min', true),
+        max_y: numberField('wg-iron-max', true),
+        threshold: numberField('wg-iron-th', false),
+        frequency: worldGen.ores.iron?.frequency ?? 0.07
+      };
+      worldGen.ores.gold = {
+        ...worldGen.ores.gold,
+        min_y: numberField('wg-gold-min', true),
+        max_y: numberField('wg-gold-max', true),
+        threshold: numberField('wg-gold-th', false),
+        frequency: worldGen.ores.gold?.frequency ?? 0.08
+      };
+
+      await request('/api/assets/world_gen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(worldGen)
+      });
+      showToast("World gen settings saved to world_gen.json!");
+    }
+
+    /* ---------------- GLOBAL SAVE ALL ---------------- */
+    // Store edits before another selection replaces the active form.
+    document.addEventListener('change', event => {
+      if (datasetsLoaded && event.target.id) syncForm(event.target.id.split('-')[0]);
+    });
+
+    function syncForm(group) {
+      // Sync active item
+      if (group === 'it' && selectedItem) {
+        selectedItem.id = parseInt(document.getElementById('it-id').value) || selectedItem.id;
+        selectedItem.name = document.getElementById('it-name').value;
+        selectedItem.slot = document.getElementById('it-slot').value;
+        selectedItem.rarity = document.getElementById('it-rarity').value;
+        selectedItem.max_stack = parseInt(document.getElementById('it-stack').value) || 1;
+        selectedItem.visual_model_id = parseInt(document.getElementById('it-model').value) || 0;
+        selectedItem.icon_id = document.getElementById('it-icon').value;
+        selectedItem.description = document.getElementById('it-desc').value;
+        selectedItem.modifiers = { ...selectedItem.modifiers,
+          add_hp: parseFloat(document.getElementById('it-hp').value) || 0,
+          add_mana: parseFloat(document.getElementById('it-mana').value) || 0,
+          add_armor: parseFloat(document.getElementById('it-armor').value) || 0,
+          add_stamina: parseFloat(document.getElementById('it-stamina').value) || 0,
+          speed_multiplier: parseFloat(document.getElementById('it-speed').value) || 1.0,
+          cooldown_reduction: parseFloat(document.getElementById('it-cdr').value) || 0
+        };
+      }
+      // Sync active recipe
+      if (group === 'rc' && selectedRecipe) {
+        selectedRecipe.id = parseInt(document.getElementById('rc-id').value) || selectedRecipe.id;
+        selectedRecipe.name = document.getElementById('rc-name').value;
+        selectedRecipe.station = document.getElementById('rc-station').value;
+        selectedRecipe.time_seconds = parseFloat(document.getElementById('rc-time').value) || 1.0;
+        selectedRecipe.result = {
+          item_id: parseInt(document.getElementById('rc-res-id').value) || 0,
+          count: parseInt(document.getElementById('rc-res-count').value) || 1
+        };
+        selectedRecipe.description = document.getElementById('rc-desc').value;
+      }
+      // Sync active block
+      if (group === 'bl' && selectedBlock) {
+        selectedBlock.id = parseInt(document.getElementById('bl-id').value) || selectedBlock.id;
+        selectedBlock.name = document.getElementById('bl-name').value;
+        selectedBlock.material_id = parseInt(document.getElementById('bl-mat').value) || 0;
+        selectedBlock.type = document.getElementById('bl-type').value;
+        selectedBlock.drop_item_id = parseInt(document.getElementById('bl-drop').value) || 0;
+        selectedBlock.hardness = parseInt(document.getElementById('bl-hardness').value) || 1;
+        selectedBlock.is_ore = document.getElementById('bl-is-ore').checked;
+        selectedBlock.is_station = document.getElementById('bl-is-station').checked;
+      }
+      // Sync active station
+      if (group === 'st' && selectedStation) {
+        selectedStation.id = parseInt(document.getElementById('st-id').value) || selectedStation.id;
+        selectedStation.name = document.getElementById('st-name').value;
+        selectedStation.type = document.getElementById('st-type').value;
+        selectedStation.block_tag = parseInt(document.getElementById('st-tag').value) || 0;
+        selectedStation.model = document.getElementById('st-model').value;
+        selectedStation.fuel_supported = document.getElementById('st-fuel').checked;
+        try {
+          selectedStation.surrogate_offsets = JSON.parse(document.getElementById('st-surrogates').value);
+        } catch (e) {}
+      }
+      // Sync active mob
+      if (group === 'mb' && selectedMob) {
+        selectedMob.id = parseInt(document.getElementById('mb-id').value) || selectedMob.id;
+        selectedMob.name = document.getElementById('mb-name').value;
+        selectedMob.type_key = document.getElementById('mb-key').value;
+        selectedMob.ai_type = document.getElementById('mb-ai').value;
+        selectedMob.model = document.getElementById('mb-model').value;
+        selectedMob.icon_id = document.getElementById('mb-icon').value;
+        selectedMob.max_hp = parseFloat(document.getElementById('mb-hp').value) || 50;
+        selectedMob.attack_damage = parseFloat(document.getElementById('mb-dmg').value) || 10;
+        selectedMob.attack_range = parseFloat(document.getElementById('mb-range').value) || 6.0;
+        selectedMob.move_speed = parseFloat(document.getElementById('mb-speed').value) || 15.0;
+        selectedMob.xp_reward = parseInt(document.getElementById('mb-xp').value) || 10;
+        selectedMob.spawn_rules = { ...selectedMob.spawn_rules,
+          min_y: parseInt(document.getElementById('mb-min-y').value) || 10,
+          max_y: parseInt(document.getElementById('mb-max-y').value) || 400,
+          spawn_weight: parseInt(document.getElementById('mb-weight').value) || 50,
+          max_count: parseInt(document.getElementById('mb-cap').value) || 20,
+          light_max: selectedMob.spawn_rules?.light_max ?? 15
+        };
+      }
+      // Sync active atlas
+      if (group === 'at' && selectedAtlas) {
+        selectedAtlas.name = document.getElementById('at-name').value;
+        selectedAtlas.description = document.getElementById('at-desc').value;
+      }
+
+    }
+
+    async function saveAllDatasets() {
+      if (!datasetsLoaded) throw Error("Datasets did not load");
+      await Promise.all([
+        request('/api/assets/items', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(items) }),
+        request('/api/assets/recipes', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(recipes) }),
+        request('/api/assets/blocks', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(blocks) }),
+        request('/api/assets/stations', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(stations) }),
+        request('/api/assets/mobs', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(mobs) }),
+        request('/api/assets/atlases', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(atlases) })
+      ]);
+
+      showToast("All asset files successfully written to disk!");
+    }
+
+    window.onload = init;
+  </script>
+</body>
+</html>
