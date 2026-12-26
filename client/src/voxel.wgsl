@@ -28,11 +28,13 @@ struct Out{
     @location(3) @interpolate(flat) mat:u32,
     @location(4) normal:vec3f,
     @location(5) projected:vec3f,
+    @location(6) detail:vec2f,
 };
 fn position(a:vec4u,b:vec4u,origin:vec3f,rot:mat3x3f)->vec3f{
     var p=origin.xyz+rot*vec3f(a.xyz);
     if ((a.w&128u)!=0u){
-        p.y+=sin(frame.eye_time.w*1.5+(p.x+p.z)*.25)*.08;
+        let t=frame.eye_time.w;
+        p.y+=sin(t*1.6+p.x*.118+p.z*.087)*.24+sin(p.z*.179-p.x*.063-t*1.14)*.135;
     }
     if ((a.w&32u)!=0u){
         let t=frame.eye_time.w;
@@ -76,6 +78,9 @@ fn position(a:vec4u,b:vec4u,origin:vec3f,rot:mat3x3f)->vec3f{
     o.world=p;
     o.uv=vec2f(b.xy);
     o.mat=b.z;
+    // With full sky light, the other nibble carries a material parameter.
+    // On water this is optical depth. Corner AO encodes bank proximity.
+    o.detail=vec2f(f32(b.w>>4u),1.-f32((a.w>>3u)&3u)/3.);
     o.normal=n;
     o.projected=(frame.light_vp*vec4f(p+n*.45,1.)).xyz;
     return o;
@@ -122,21 +127,42 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
     let base=vec2i(i32(in.mat%16u),i32(in.mat/16u))*8;
     var c=textureLoad(atlas,base+uv,0);
     let sun=frame.sun_fog.xyz;
-    let n=normalize(in.normal);
+    var n=normalize(in.normal);
     let water=c.a<.99;
+    var gleam=vec3f(0.);
     if water{
         let t=frame.eye_time.w;
-        let st=in.uv*.125;
+        // World space ripples meet along the edges of independently meshed chunks.
+        let p=floor(in.world.xz*2.)*.5;
+        let primary=sin(dot(p,vec2f(.231,.107))+t*1.63);
+        let crosswave=cos(dot(p,vec2f(.118,-.403))-t*1.27);
+        let depth=smoothstep(0.,13.,in.detail.x);
+        let crest=primary*.6+crosswave*.4;
+        let coast=smoothstep(.70,.94,in.detail.y+.18*crest);
         if abs(n.y)<.5{
-            let flow=fract(st+vec2f(0.,t*1.3));
+            let flow=fract(in.uv*.125+vec2f(0.,t*1.3));
             let side=textureLoad(atlas,base+vec2i(flow*8.),0);
-            c=vec4f(side.rgb+sin(flow.x*6.28+t*3.)*.05,.72);
+            let thread=smoothstep(.76,.97,sin(dot(p,vec2f(.85,1.3))+t*.72+flow.y*.9));
+            c=vec4f(side.rgb+vec3f(.22,.19,.15)*thread,.66);
         }else{
-            let a=fract(st+vec2f(.08,.05)*t);
-            let b=fract(st*1.15-vec2f(.05,.08)*t);
-            let tex=(textureLoad(atlas,base+vec2i(a*8.),0)+textureLoad(atlas,base+vec2i(b*8.),0))*.5;
-            c=vec4f(tex.rgb+sin((in.world.x+in.world.z)*.35+t*2.2)*.04,.65);
+            n=normalize(n+vec3f(.125*primary+.045*crosswave,0.,.16*crosswave-.04*primary));
+            let sight=normalize(frame.eye_time.xyz-in.world);
+            let rim=pow(1.-clamp(abs(dot(n,sight)),0.,1.),3.);
+            let spec=pow(max(0.,dot(reflect(-sun,n),sight)),95.);
+            let fleck=smoothstep(.91,.97,crest)*.25;
+            let surface=mix(vec3f(.076,.65,.63),vec3f(.048,.25,.46),depth);
+            let reflected=frame.display_sky.rgb*vec3f(.67,.89,1.);
+            let tint=mix(surface+c.rgb*.11+crest*.04,reflected,.12+.68*rim);
+            c=vec4f(mix(tint,vec3f(.72,.97,.94),coast*.86),min(.93,.39+depth*.39+rim*.36+coast*.34));
+            gleam=vec3f(spec*.85+fleck)*frame.direct.a;
         }
+    }else if in.detail.x==1.{
+        // Shallow steps at tile edges retain the block grid on greedy quads.
+        let tex=fract(in.uv*.125);
+        let bevel=smoothstep(vec2f(.02),vec2f(.08),tex);
+        let seam=smoothstep(vec2f(.91),vec2f(.99),tex);
+        let fade=1.-smoothstep(80.,225.,dist);
+        c=vec4f(c.rgb*(1.+fade*(.085*(2.-bevel.x-bevel.y)-.14*(seam.x+seam.y))),c.a);
     }
     let sky=frame.display_sky.rgb;
     let ndl=dot(n,sun);
@@ -166,12 +192,24 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
             }
         }
     }
-    let rgb=c.rgb*(direct+ambient+indirect+local)*ao;
+    var rgb=c.rgb*(direct+ambient+indirect+local)*ao+gleam*(.12+.88*shadow);
+    // Atlas alpha 254 is reserved for self-lit, opaque effects.
+    if !water && c.a<.999 { rgb=max(rgb,c.rgb); }
     let far=min(1200.,frame.sun_fog.w);
     let depth=1./in.clip.w;
     let submerged=frame.sky.w>.5;
     let fog=select(clamp((depth-.5*far)/(.5*far),0.,1.),clamp((depth-20.)/330.,0.,1.),submerged);
-    let haze=select(sky,vec3f(.1,.4,.8),submerged);
+    var haze=sky;
+    if submerged {
+        let q=in.world.xz+in.world.y*vec2f(.23,.18);
+        let t=frame.eye_time.w;
+        let caustic=abs(sin(q.x*.38+cos(q.y*.22+t))+sin(q.y*.34+t*.84+cos(q.x*.25-t)));
+        let bands=(1.-smoothstep(0.,.19,caustic))*max(n.y,0.);
+        rgb=rgb*vec3f(.57,.94,1.)+c.rgb*vec3f(.12,.33,.32)*bands*frame.direct.a;
+        let shaft=sin(dot(q,vec2f(.12,.052))+t*.52);
+        haze=vec3f(.025,.31,.43)+vec3f(.04,.12,.1)*shaft;
+        rgb=mix(rgb,haze,.15+.4*smoothstep(5.,105.,depth));
+    }
     // Material swatches and the lighting presets are display RGB. Decode
     // once, after shading, before writing the linear color to the sRGB view.
     let color=max(vec3f(0.),mix(rgb,haze,fog)+scattering(in.world,-view,dist,shadow,in.clip.xy));
