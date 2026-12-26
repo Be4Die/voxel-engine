@@ -40,6 +40,7 @@ struct Live {
 #[derive(Default)]
 struct Batch {
     origin: Vec3,
+    scale: f32,
     mesh: Mesh,
     gpu: Option<GpuMesh>,
 }
@@ -48,7 +49,7 @@ pub struct Particles {
     live: Vec<Live>,
     capacity: usize,
     batches: Vec<Batch>,
-    lookup: HashMap<[i32; 3], usize>,
+    lookup: HashMap<([i32; 3], bool), usize>,
 }
 impl Particles {
     pub fn new(capacity: usize) -> Self {
@@ -106,22 +107,29 @@ impl Particles {
         // direction so that every vertex fits the renderer's packed layout.
         for p in &self.live {
             let s = &p.state;
-            let key = (s.pos / 238.).round().as_ivec3().to_array();
+            // Small sparks share a finer grid to avoid snapping a trail onto
+            // the nearest whole voxel or inflating it to a full-size cube.
+            let fine = s.size < 1.;
+            let resolution = if fine { 8. } else { 1. };
+            let key = (s.pos * (resolution / 238.)).round().as_ivec3().to_array();
             let next = self.lookup.len();
-            let i = *self.lookup.entry(key).or_insert(next);
+            let i = *self.lookup.entry((key, fine)).or_insert(next);
             if i == next {
                 if i == self.batches.len() {
                     self.batches.push(Batch::default())
                 }
                 let b = &mut self.batches[i];
-                b.origin = Vec3::from_array(key.map(|x| x as f32 * 238. - 127.));
+                b.scale = 1. / resolution;
+                b.origin = Vec3::from_array(key.map(|x| x as f32 * 238. - 127.)) * b.scale;
                 b.mesh.clear();
             }
             let b = &mut self.batches[i];
             let t = p.age / s.life;
-            let size = (s.size * (1. - t * t * 0.65)).round().clamp(1., 15.) as u8;
+            let size = (s.size * resolution * (1. - t * t * 0.65))
+                .round()
+                .clamp(1., 15.) as u8;
             let face = Face::lit(s.materials[((t * 3.) as usize).min(2)]);
-            let local = (s.pos - b.origin - Vec3::splat(size as f32 * 0.5))
+            let local = ((s.pos - b.origin) * resolution - Vec3::splat(size as f32 * 0.5))
                 .round()
                 .to_array()
                 .map(|x| (x as u8).min(255 - size));
@@ -144,9 +152,9 @@ impl Particles {
                 out.push(Draw {
                     mesh,
                     origin: b.origin,
-                    yaw: 0.,
-                    center: b.origin + Vec3::splat(127.),
-                    radius: 222.,
+                    basis: glam::Mat3::IDENTITY * b.scale,
+                    center: b.origin + Vec3::splat(127. * b.scale),
+                    radius: 222. * b.scale,
                     transparent: false,
                 });
             }
@@ -180,6 +188,28 @@ mod tests {
         ps.update(1.);
         ps.build();
         assert!(ps.is_empty() && ps.batches.is_empty());
+    }
+    #[test]
+    fn sub_voxel_trail_retains_size_and_position() {
+        let mut ps = Particles::new(4);
+        for size in [0.25, 1.] {
+            assert!(ps.emit(Particle {
+                pos: Vec3::splat(2.375),
+                size,
+                ..Default::default()
+            }));
+        }
+        ps.build();
+        assert_eq!(ps.batches.len(), 2);
+        let b = &ps.batches[0];
+        let x = b
+            .mesh
+            .vertices
+            .iter()
+            .map(|v| b.origin.x + b.scale * v.pos[0] as f32);
+        let left = x.clone().fold(f32::INFINITY, f32::min);
+        let right = x.fold(f32::NEG_INFINITY, f32::max);
+        assert_eq!((left, right), (2.25, 2.5));
     }
     #[test]
     fn drag_term_and_gravity() {

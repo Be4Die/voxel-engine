@@ -28,16 +28,17 @@ impl Drop for Buffers {
     }
 }
 impl Buffers {
-    fn draw(&self) {
+    fn draw(&self, wire: bool) {
+        let mode = if wire { Gl::LINES } else { Gl::TRIANGLES };
         let gl = &self.gl;
         gl.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.vertices));
         gl.vertex_attrib_pointer_with_i32(0, 4, Gl::UNSIGNED_BYTE, false, 8, 0);
         gl.vertex_attrib_pointer_with_i32(1, 4, Gl::UNSIGNED_BYTE, false, 8, 4);
         if self.indices.is_some() {
             gl.bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, self.indices.as_ref());
-            gl.draw_elements_with_i32(Gl::TRIANGLES, self.count, self.kind, 0);
+            gl.draw_elements_with_i32(mode, self.count, self.kind, 0);
         } else {
-            gl.draw_arrays(Gl::TRIANGLES, 0, self.count);
+            gl.draw_arrays(mode, 0, self.count);
         }
     }
 }
@@ -66,6 +67,8 @@ fn program(gl: &Gl, vs: &str, fs: &str) -> Result<WebGlProgram, String> {
     }
     gl.bind_attrib_location(&p, 0, "a");
     gl.bind_attrib_location(&p, 1, "b");
+    gl.bind_attrib_location(&p, 2, "region");
+    gl.bind_attrib_location(&p, 3, "coord");
     gl.link_program(&p);
     if gl.get_program_parameter(&p, Gl::LINK_STATUS).as_bool() == Some(true) {
         return Ok(p);
@@ -103,7 +106,9 @@ fn texture(gl: &Gl, side: i32, data: Option<&[u8]>) -> Result<WebGlTexture, Stri
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct UiVertex {
-    rect_uv: [f32; 4],
+    pos: [f32; 2],
+    uv: [u16; 2],
+    region: [i16; 4],
     tint: [u8; 4],
 }
 struct Overlay {
@@ -132,10 +137,11 @@ impl Overlay {
         }
         let vertices = &mut self.vertices;
         vertices.clear();
-        let k = 1. / SIDE as f32;
         for ([x, y, w, h], [u, v, du, dv], tint) in ui.sprites() {
             let q = |a: f32, b: f32| UiVertex {
-                rect_uv: [x + a * w, y + b * h, (u + a * du) * k, (v + b * dv) * k],
+                pos: [x + a * w, y + b * h],
+                uv: [(u + a * du.abs()) as u16, (v + b * dv) as u16],
+                region: [u, v, du, dv].map(|x| x as i16),
                 tint,
             };
             vertices.extend([
@@ -157,14 +163,22 @@ impl Overlay {
             bytemuck::cast_slice(vertices),
             Gl::STREAM_DRAW,
         );
-        gl.vertex_attrib_pointer_with_i32(0, 4, Gl::FLOAT, false, 20, 0);
-        gl.vertex_attrib_pointer_with_i32(1, 4, Gl::UNSIGNED_BYTE, true, 20, 16);
+        let stride = size_of::<UiVertex>() as i32;
+        gl.vertex_attrib_pointer_with_i32(0, 2, Gl::FLOAT, false, stride, 0);
+        gl.vertex_attrib_pointer_with_i32(1, 4, Gl::UNSIGNED_BYTE, true, stride, 20);
+        gl.enable_vertex_attrib_array(2);
+        gl.vertex_attrib_pointer_with_i32(2, 4, Gl::SHORT, false, stride, 12);
+        gl.enable_vertex_attrib_array(3);
+        gl.vertex_attrib_pointer_with_i32(3, 2, Gl::UNSIGNED_SHORT, false, stride, 8);
         gl.draw_arrays(Gl::TRIANGLES, 0, vertices.len() as i32);
+        gl.disable_vertex_attrib_array(3);
+        gl.disable_vertex_attrib_array(2);
         Ok(())
     }
 }
 
 pub(crate) struct WebGl1 {
+    pub(crate) wireframe: bool,
     canvas: HtmlCanvasElement,
     gl: Gl,
     uint_indices: bool,
@@ -204,13 +218,17 @@ impl WebGl1 {
             gl.get_uniform_location(&scene, name)
                 .ok_or_else(|| format!("Missing uniform {name}"))
         };
+        let overlay_texture = texture(&gl, SIDE as i32, None)?;
+        for name in [Gl::TEXTURE_MIN_FILTER, Gl::TEXTURE_MAG_FILTER] {
+            gl.tex_parameteri(Gl::TEXTURE_2D, name, Gl::LINEAR as i32);
+        }
         let overlay = Overlay {
             program: program(
                 &gl,
-                "attribute vec4 a,b; varying mediump vec2 uv; varying lowp vec4 tint;void main(){gl_Position=vec4(a.xy,0.,1.);uv=a.zw;tint=b;}",
-                "precision mediump float; uniform sampler2D atlas; varying mediump vec2 uv;varying lowp vec4 tint;void main(){gl_FragColor=texture2D(atlas,uv)*tint;}",
+                include_str!("webgl1/ui.vert"),
+                &format!("#define SIDE {SIDE}.0\n{}", include_str!("webgl1/ui.frag")),
             )?,
-            texture: texture(&gl, SIDE as i32, None)?,
+            texture: overlay_texture,
             buffer: gl.create_buffer().ok_or("HUD buffer allocation failed")?,
             vertices: vec![],
         };
@@ -223,6 +241,7 @@ impl WebGl1 {
             Gl::ONE_MINUS_SRC_ALPHA,
         );
         Ok(Self {
+            wireframe: false,
             matrix: location("vp")?,
             transform: location("model")?,
             sky: location("sky")?,
@@ -301,6 +320,7 @@ impl WebGl1 {
             )
         };
         Some(GpuMesh {
+            lines: false,
             bytes: bytes as u64,
             buffers: MeshBuffers::Gl(Buffers {
                 gl: gl.clone(),
@@ -370,7 +390,7 @@ impl WebGl1 {
                     && let MeshBuffers::Gl(buffer) = &m.buffers
                 {
                     matrix(&self.transform, t);
-                    buffer.draw();
+                    buffer.draw(false);
                 }
             }
             gl.clear(Gl::DEPTH_BUFFER_BIT);
@@ -378,6 +398,7 @@ impl WebGl1 {
         matrix(&self.matrix, vp);
         gl.uniform3f(Some(&self.clock), camera.time, camera.far, 0.);
         let mut transparent = false;
+        let mut lines = false;
         for &(i, _) in &self.visible {
             let d = draws[i];
             if d.transparent && !transparent {
@@ -389,10 +410,14 @@ impl WebGl1 {
             let MeshBuffers::Gl(buffer) = &d.mesh.buffers else {
                 continue;
             };
-            let mut transform = Mat4::from_rotation_y(d.yaw);
+            let mut transform = Mat4::from_mat3(d.basis);
             transform.w_axis = d.origin.extend(1.);
             matrix(&self.transform, transform);
-            buffer.draw();
+            if d.mesh.lines != lines {
+                lines = d.mesh.lines;
+                gl.uniform3f(Some(&self.clock), camera.time, camera.far, f32::from(lines));
+            }
+            buffer.draw(lines || self.wireframe);
         }
         if let Some(ui) = ui {
             gl.enable(Gl::BLEND);

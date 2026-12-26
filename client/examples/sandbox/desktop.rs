@@ -135,7 +135,7 @@ impl Scene {
                     draws.push(Draw {
                         mesh,
                         origin,
-                        yaw: 0.,
+                        basis: glam::Mat3::IDENTITY,
                         center: origin + Vec3::new(8., 24., 8.),
                         radius: 27.,
                         transparent: layer == 1,
@@ -152,7 +152,7 @@ impl Scene {
             draws.push(Draw {
                 mesh: &self.marker,
                 origin,
-                yaw: 0.,
+                basis: glam::Mat3::IDENTITY,
                 center: origin + Vec3::splat(0.5),
                 radius: 1.,
                 transparent: false,

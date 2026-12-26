@@ -36,7 +36,7 @@ impl Editor {
             child,
             host: String::new(),
         };
-        let mut log = BufReader::new(editor.child.stdout.take().unwrap());
+        let mut log = BufReader::new(editor.child.stdout.as_mut().unwrap());
         let mut line = String::new();
         log.read_line(&mut line).unwrap();
         editor.host = line

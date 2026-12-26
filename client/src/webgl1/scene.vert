@@ -9,7 +9,7 @@ void main(){
     vec4 p=model*vec4(a.xyz,1.);
     float d=mod(a.w,8.);
     vec3 n=d<2.?vec3(1.,0.,0.):(d<4.?vec3(0.,1.,0.):vec3(0.,0.,1.));
-    n=mat3(model)*n*(mod(d,2.)*2.-1.);
+    n=normalize(mat3(model)*n)*(mod(d,2.)*2.-1.);
     if(clock.z<.5 && mod(floor(a.w/32.),2.)>.5){
         float t=clock.x*2.7+p.x*.042+p.z*.036;
         p.xz+=vec2(sin(t),cos(1.7*t))*b.y*.1;

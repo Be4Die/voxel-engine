@@ -51,6 +51,7 @@ pub(crate) enum MeshBuffers {
     Gl(crate::webgl1::Buffers),
 }
 pub struct GpuMesh {
+    pub(crate) lines: bool,
     pub(crate) buffers: MeshBuffers,
     pub bytes: u64,
 }
@@ -58,10 +59,24 @@ pub struct GpuMesh {
 pub struct Draw<'a> {
     pub mesh: &'a GpuMesh,
     pub origin: Vec3,
-    pub yaw: f32,
+    /// Object rotation and uniform scale. Translation is supplied by origin.
+    pub basis: glam::Mat3,
     pub center: Vec3,
     pub radius: f32,
     pub transparent: bool,
+}
+// Preserve mesh coordinates at native resolution. Pack the translation into
+// the last lane of each basis column for both shadow and color draws.
+type Transform = [[f32; 4]; 3];
+const INSTANCE_STRIDE: u64 = size_of::<Transform>() as u64;
+impl Draw<'_> {
+    fn transform(&self) -> Transform {
+        [
+            self.basis.x_axis.extend(self.origin.x).to_array(),
+            self.basis.y_axis.extend(self.origin.y).to_array(),
+            self.basis.z_axis.extend(self.origin.z).to_array(),
+        ]
+    }
 }
 pub(crate) fn frustum(vp: Mat4) -> [Vec4; 6] {
     let [x, y, z, w] = vp.transpose().to_cols_array_2d().map(Vec4::from_array);
@@ -115,6 +130,24 @@ enum Backend {
 }
 
 impl Renderer {
+    /// Display the same indexed geometry as line pairs on all backends.
+    pub fn set_wireframe(&mut self, enabled: bool) {
+        match &mut self.0 {
+            Backend::Wgpu(r) => r.wireframe = enabled,
+            #[cfg(target_arch = "wasm32")]
+            Backend::Gl(r) => r.wireframe = enabled,
+        }
+    }
+    /// Indexed line pairs, with unlit RGB in the packed UV and material bytes.
+    pub fn upload_lines(&self, mesh: &Mesh) -> Option<GpuMesh> {
+        if !mesh.indices.len().is_multiple_of(2) {
+            return None;
+        }
+        let mut gpu = self.upload(mesh)?;
+        gpu.lines = true;
+        Some(gpu)
+    }
+
     pub fn ui(&self, font: &'static [u8]) -> std::io::Result<crate::ui::Ui> {
         match &self.0 {
             Backend::Wgpu(r) => crate::ui::Ui::new(r.device(), r.format(), font),
@@ -171,11 +204,14 @@ pub(crate) struct WgpuRenderer {
     device: Device,
     queue: Queue,
     solid: RenderPipeline,
+    wire: RenderPipeline,
+    lines: RenderPipeline,
+    wireframe: bool,
     water: RenderPipeline,
     bindings: BindGroup,
     uniform: Buffer,
     instances: Buffer,
-    transforms: Vec<[f32; 4]>,
+    transforms: Vec<Transform>,
     depth: TextureView,
     width: u32,
     height: u32,
@@ -203,7 +239,7 @@ fn depth(device: &Device, width: u32, height: u32) -> TextureView {
 fn transforms(device: &Device, count: usize) -> Buffer {
     device.create_buffer(&BufferDescriptor {
         label: Some("mesh transforms"),
-        size: (count * 16) as u64,
+        size: count as u64 * INSTANCE_STRIDE,
         usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
@@ -236,6 +272,7 @@ impl GpuMesh {
         let vertices = create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX);
         let indices = create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX);
         Some(GpuMesh {
+            lines: false,
             bytes: vertices.size() + indices.size(),
             buffers: MeshBuffers::Wgpu {
                 vertices,
@@ -420,7 +457,7 @@ impl WgpuRenderer {
             bind_group_layouts: &[Some(&frame_layout)],
             immediate_size: 0,
         });
-        let pipeline = |water: bool, shadow: bool| {
+        let pipeline = |water: bool, shadow: bool, wire: bool, lines: bool| {
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(if water { "fluid" } else { "solid" }),
                 layout: Some(if shadow { &caster_layout } else { &layout }),
@@ -435,15 +472,15 @@ impl WgpuRenderer {
                             attributes: &vertex_attr_array![0=>Uint8x4,1=>Uint8x4],
                         },
                         VertexBufferLayout {
-                            array_stride: 16,
+                            array_stride: INSTANCE_STRIDE,
                             step_mode: VertexStepMode::Instance,
-                            attributes: &vertex_attr_array![2=>Float32x4],
+                            attributes: &vertex_attr_array![2=>Float32x4,3=>Float32x4,4=>Float32x4],
                         },
                     ],
                 },
                 fragment: (!shadow).then_some(FragmentState {
                     module: &shader,
-                    entry_point: Some("fragment"),
+                    entry_point: Some(if lines { "lines" } else { "fragment" }),
                     compilation_options: Default::default(),
                     targets: &[Some(ColorTargetState {
                         format,
@@ -452,6 +489,11 @@ impl WgpuRenderer {
                     })],
                 }),
                 primitive: PrimitiveState {
+                    topology: if wire {
+                        PrimitiveTopology::LineList
+                    } else {
+                        PrimitiveTopology::TriangleList
+                    },
                     cull_mode: if water { None } else { Some(Face::Back) },
                     ..Default::default()
                 },
@@ -469,9 +511,12 @@ impl WgpuRenderer {
         };
         Self {
             format,
-            solid: pipeline(false, false),
-            water: pipeline(true, false),
-            shadow_pass: pipeline(false, true),
+            solid: pipeline(false, false, false, false),
+            wire: pipeline(false, false, true, false),
+            lines: pipeline(false, false, true, true),
+            wireframe: false,
+            water: pipeline(true, false, false, false),
+            shadow_pass: pipeline(false, true, false, false),
             shadow_bind,
             shadow_view,
             sky: OnceLock::new(),
@@ -568,6 +613,7 @@ impl WgpuRenderer {
         self.casters.clear();
         visible_draws(vp, camera.eye, draws, &mut self.visible, |i, d| {
             if !d.transparent
+                && !d.mesh.lines
                 && sun_planes
                     .iter()
                     .all(|p| p.dot(d.center.extend(1.)) >= -d.radius)
@@ -578,13 +624,13 @@ impl WgpuRenderer {
         self.transforms.clear();
         for &(i, _) in &self.visible {
             let d = draws[i];
-            self.transforms.push(d.origin.extend(d.yaw).to_array());
+            self.transforms.push(d.transform());
         }
         for &i in &self.casters {
             let d = draws[i];
-            self.transforms.push(d.origin.extend(d.yaw).to_array());
+            self.transforms.push(d.transform());
         }
-        if self.transforms.len() * 16 > self.instances.size() as usize {
+        if self.transforms.len() as u64 * INSTANCE_STRIDE > self.instances.size() {
             self.instances = transforms(&self.device, self.transforms.len().next_power_of_two());
         }
         if !self.transforms.is_empty() {
@@ -615,7 +661,7 @@ impl WgpuRenderer {
                 pass.set_vertex_buffer(
                     1,
                     self.instances
-                        .slice((slot + self.visible.len()) as u64 * 16..),
+                        .slice((slot + self.visible.len()) as u64 * INSTANCE_STRIDE..),
                 );
                 draws[i].mesh.draw(&mut pass);
             }
@@ -660,17 +706,29 @@ impl WgpuRenderer {
                 depth_stencil_attachment: Some(depth_attachment()),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.solid);
+            let opaque = if self.wireframe {
+                &self.wire
+            } else {
+                &self.solid
+            };
+            pass.set_pipeline(opaque);
             pass.set_bind_group(0, &self.bindings, &[]);
             pass.set_bind_group(1, &self.shadow_bind, &[]);
-            let mut transparent = false;
+            let mut current = opaque;
             for (slot, &(i, _)) in self.visible.iter().enumerate() {
                 let d = &draws[i];
-                if d.transparent && !transparent {
-                    pass.set_pipeline(&self.water);
-                    transparent = true;
+                let next = if d.mesh.lines {
+                    &self.lines
+                } else if d.transparent && !self.wireframe {
+                    &self.water
+                } else {
+                    opaque
+                };
+                if !std::ptr::eq(next, current) {
+                    pass.set_pipeline(next);
+                    current = next;
                 }
-                pass.set_vertex_buffer(1, self.instances.slice(slot as u64 * 16..));
+                pass.set_vertex_buffer(1, self.instances.slice(slot as u64 * INSTANCE_STRIDE..));
                 d.mesh.draw(&mut pass);
             }
         }

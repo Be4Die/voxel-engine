@@ -17,6 +17,12 @@ pub struct Image {
     w: u32,
     h: u32,
 }
+const WHITE_TEXEL: Image = Image {
+    x: SIDE - 1,
+    y: SIDE - 1,
+    w: 1,
+    h: 1,
+};
 impl Image {
     pub fn size(self) -> [u32; 2] {
         [self.w, self.h]
@@ -59,7 +65,7 @@ impl Shelf {
             self.x = 0;
             self.row = 0;
         }
-        if self.y + h > SIDE {
+        if self.y + h > SIDE || (self.y + h == SIDE && self.x + w == SIDE) {
             return Err(invalid("UI atlas full"));
         }
         let image = Image {
@@ -85,7 +91,7 @@ pub struct Ui {
     uploads: Vec<(Image, Vec<u8>)>,
     quads: Vec<Quad>,
     font: FontRef<'static>,
-    glyphs: HashMap<char, Glyph>,
+    glyphs: HashMap<(char, u8), Glyph>,
     scale: [f32; 2],
 }
 fn instances(device: &Device, count: usize) -> Buffer {
@@ -150,10 +156,22 @@ impl Ui {
         let bindings = device.create_bind_group(&BindGroupDescriptor {
             label: Some("UI"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(&atlas.create_view(&Default::default())),
-            }],
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&atlas.create_view(&Default::default())),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&device.create_sampler(
+                        &SamplerDescriptor {
+                            min_filter: FilterMode::Linear,
+                            mag_filter: FilterMode::Linear,
+                            ..Default::default()
+                        },
+                    )),
+                },
+            ],
         });
         Self::init(
             font,
@@ -192,7 +210,8 @@ impl Ui {
             glyphs: HashMap::new(),
             scale: [1.; 2],
         };
-        ui.image([1, 1], vec![255; 4])?;
+        // Keep the first shelf fully available for full-width groups of sprites.
+        ui.update(WHITE_TEXEL, vec![255; 4])?;
         Ok(ui)
     }
 
@@ -216,25 +235,29 @@ impl Ui {
         self.quads.clear();
         self.scale = [2. / w.max(1.), -2. / h.max(1.)];
     }
-    pub fn sprite(&mut self, img: Image, [x, y, w, h]: Rect, tint: Tint) {
+    pub fn sprite(&mut self, img: Image, bounds: Rect, tint: Tint) {
+        self.push_sprite(img, bounds, tint, false)
+    }
+    /// Bilinear sampling confined to this image even for adjacent atlas regions.
+    pub fn sprite_linear(&mut self, img: Image, bounds: Rect, tint: Tint) {
+        self.push_sprite(img, bounds, tint, true)
+    }
+    fn push_sprite(&mut self, img: Image, [x, y, w, h]: Rect, tint: Tint, linear: bool) {
         let [sx, sy] = self.scale;
+        // A signed width selects filtering without adding a field to every quad.
+        let width = if linear {
+            -(img.w as f32)
+        } else {
+            img.w as f32
+        };
         self.quads.push(Quad {
             rect: [x * sx - 1., 1. + y * sy, w * sx, h * sy],
-            uv: [img.x as f32, img.y as f32, img.w as f32, img.h as f32],
+            uv: [img.x as f32, img.y as f32, width, img.h as f32],
             tint,
         });
     }
     pub fn rect(&mut self, bounds: Rect, tint: Tint) {
-        self.sprite(
-            Image {
-                x: 0,
-                y: 0,
-                w: 1,
-                h: 1,
-            },
-            bounds,
-            tint,
-        )
+        self.sprite(WHITE_TEXEL, bounds, tint)
     }
     pub fn border(&mut self, [x, y, w, h]: Rect, width: f32, tint: Tint) {
         for r in [
@@ -246,19 +269,68 @@ impl Ui {
             self.rect(r, tint);
         }
     }
-    fn glyph(&mut self, ch: char) -> Glyph {
-        if let Some(g) = self.glyphs.get(&ch) {
+    /// Round the corners without covering translucent pixels twice.
+    pub fn rounded_rect(&mut self, r: Rect, radius: f32, tint: Tint) {
+        self.rounded(r, radius, None, tint)
+    }
+    pub fn rounded_border(&mut self, r: Rect, radius: f32, width: f32, tint: Tint) {
+        self.rounded(r, radius, Some(width), tint)
+    }
+    fn rounded(&mut self, [x, y, w, h]: Rect, radius: f32, width: Option<f32>, tint: Tint) {
+        if w <= 0. || h <= 0. {
+            return;
+        }
+        let r = radius.min(w.min(h) * 0.5).max(0.).floor();
+        let stroke = width.unwrap_or(w.max(h)).min(w * 0.5);
+        let inset = |r: f32, dy: f32| r - (r * r - dy * dy).max(0.).sqrt();
+        for row in 0..r as u32 {
+            let dy = r - row as f32 - 0.5;
+            let left = inset(r, dy).round();
+            let inner = r - stroke;
+            for ty in [y + row as f32, y + h - 1. - row as f32] {
+                if width.is_none() || dy >= inner {
+                    self.rect([x + left, ty, w - 2. * left, 1.], tint);
+                } else {
+                    let end = (stroke + inset(inner, dy)).round();
+                    self.rect([x + left, ty, end - left, 1.], tint);
+                    self.rect([x + w - end, ty, end - left, 1.], tint);
+                }
+            }
+        }
+        if h > 2. * r {
+            if width.is_none() || 2. * stroke >= h {
+                self.rect([x, y + r, w, h - 2. * r], tint);
+            } else {
+                let cap = stroke.max(r);
+                if cap > r {
+                    self.rect([x, y + r, w, cap - r], tint);
+                    self.rect([x, y + h - cap, w, cap - r], tint);
+                }
+                for left in [x, x + w - stroke] {
+                    self.rect([left, y + cap, stroke, h - 2. * cap], tint);
+                }
+            }
+        }
+    }
+    pub fn batch_bytes(&self) -> (usize, usize) {
+        (
+            self.quads.len() * size_of::<Quad>(),
+            self.quads.capacity() * size_of::<Quad>(),
+        )
+    }
+    fn glyph(&mut self, ch: char, px: u8) -> Glyph {
+        if let Some(g) = self.glyphs.get(&(ch, px)) {
             return *g;
         }
-        let font = self.font.as_scaled(16.);
+        let font = self.font.as_scaled(px as f32);
         let id = font.glyph_id(ch);
         let mut meta = Glyph {
             image: None,
             offset: [0.; 2],
-            advance: font.h_advance(id).round(),
+            advance: font.h_advance(id),
         };
-        if let Some(g) =
-            font.outline_glyph(id.with_scale_and_position(16., point(0., font.ascent().round())))
+        if let Some(g) = font
+            .outline_glyph(id.with_scale_and_position(px as f32, point(0., font.ascent().round())))
         {
             let bounds = g.px_bounds();
             let [w, h] = [bounds.width() as u32, bounds.height() as u32];
@@ -268,24 +340,30 @@ impl Ui {
                 meta.offset = [bounds.min.x, bounds.min.y];
                 meta.image = self.image([w, h], rgba).ok();
                 if meta.image.is_none() && ch != '?' {
-                    return self.glyph('?');
+                    return self.glyph('?', px);
                 }
             }
         }
-        self.glyphs.insert(ch, meta);
+        self.glyphs.insert((ch, px), meta);
         meta
     }
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
-        text.chars().map(|ch| self.glyph(ch).advance).sum::<f32>() * size / 16.
+        let px = size.round().clamp(10., 24.) as u8;
+        text.chars()
+            .map(|ch| self.glyph(ch, px).advance)
+            .sum::<f32>()
+            * size
+            / px as f32
     }
     pub fn text(&mut self, pos: [f32; 2], text: &str, size: f32, tint: Tint) {
         self.label(pos, text, size, tint, f32::INFINITY);
     }
     pub fn label(&mut self, [x, y]: [f32; 2], text: &str, size: f32, tint: Tint, max_width: f32) {
-        let scale = size / 16.;
+        let px = size.round().clamp(10., 24.) as u8;
+        let scale = size / px as f32;
         let mut pen = x;
         for ch in text.chars() {
-            let g = self.glyph(ch);
+            let g = self.glyph(ch, px);
             let next = pen + g.advance * scale;
             if next > x + max_width {
                 break;
@@ -363,4 +441,15 @@ impl Ui {
         pass.set_vertex_buffer(0, gpu.buffer.slice(..));
         pass.draw(0..4, 0..self.quads.len() as u32);
     }
+}
+
+#[test]
+fn atlas_packs_full_width_and_reserves_the_rect_texel() {
+    let mut shelf = Shelf::default();
+    for (w, h) in [(512, 512), (256, 384), (256, 512)] {
+        assert_eq!(shelf.insert(w, h).unwrap().y, 0);
+    }
+    assert_eq!(shelf.insert(1024, 511).unwrap().y, 512);
+    assert_eq!(shelf.insert(1023, 1).unwrap().y, 1023);
+    assert!(shelf.insert(1, 1).is_err());
 }

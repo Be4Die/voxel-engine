@@ -27,12 +27,7 @@ struct Out{
     @location(4) normal:vec3f,
     @location(5) projected:vec3f,
 };
-fn rotation(yaw:f32)->mat3x3f{
-    let ca=cos(yaw);
-    let sa=sin(yaw);
-    return mat3x3f(vec3f(ca,0,-sa),vec3f(0,1,0),vec3f(sa,0,ca));
-}
-fn position(a:vec4u,b:vec4u,origin:vec4f,rot:mat3x3f)->vec3f{
+fn position(a:vec4u,b:vec4u,origin:vec3f,rot:mat3x3f)->vec3f{
     var p=origin.xyz+rot*vec3f(a.xyz);
     if ((a.w&32u)!=0u){
         let t=frame.eye_time.w;
@@ -44,14 +39,15 @@ fn position(a:vec4u,b:vec4u,origin:vec4f,rot:mat3x3f)->vec3f{
     }
     return p;
 }
-@vertex fn shadow_vertex(@location(0) a:vec4u,@location(1) b:vec4u,@location(2) origin:vec4f)->@builtin(position) vec4f{
-    return frame.light_vp*vec4f(position(a,b,origin,rotation(origin.w)),1.);
+@vertex fn shadow_vertex(@location(0) a:vec4u,@location(1) b:vec4u,@location(2) x:vec4f,@location(3) y:vec4f,@location(4) z:vec4f)->@builtin(position) vec4f{
+    return frame.light_vp*vec4f(position(a,b,vec3f(x.w,y.w,z.w),mat3x3f(x.xyz,y.xyz,z.xyz)),1.);
 }
-@vertex fn vertex(@location(0) a:vec4u,@location(1) b:vec4u,@location(2) origin:vec4f)->Out{
+@vertex fn vertex(@location(0) a:vec4u,@location(1) b:vec4u,@location(2) x:vec4f,@location(3) y:vec4f,@location(4) z:vec4f)->Out{
     let norm=a.w&7u;
-    let rot=rotation(origin.w);
+    let rot=mat3x3f(x.xyz,y.xyz,z.xyz);
+    let origin=vec3f(x.w,y.w,z.w);
     let p=position(a,b,origin,rot);
-    let n=rot*normals[norm];
+    let n=normalize(rot*normals[norm]);
     let ao=0.70+0.10*f32((a.w>>3u)&3u);
     let light=max(f32(b.w&15u),f32(b.w>>4u))/15.;
     let faces=array<f32,6>(.75,.75,.45,1.,.85,.85);
@@ -209,4 +205,8 @@ struct SpriteOut{
     let d=length(in.uv);
     let a=max(0.,1.-d*d)*exp(-d*2.5);
     return vec4f(in.color.rgb,in.color.a*a);
+}
+
+@fragment fn lines(in:Out)->@location(0) vec4f{
+    return vec4f(vec3f(in.uv,f32(in.mat))/255.,1.);
 }
