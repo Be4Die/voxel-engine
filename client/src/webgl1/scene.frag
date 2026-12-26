@@ -13,10 +13,10 @@ void main(){
         vec2 st=uv*.125;
         float t=flow.x;
         if(flow.y<.5){
-            float lane=floor(flow.z*2.)*.5;
-            float fall=detail.z+mod(t,16.)*25.;
-            float current=sin(lane*1.41+sin(fall*.14+lane*.32)*.65);
-            float air=smoothstep(.24,.94,sin(fall*.39+lane*2.7)+sin(fall*.21-lane*.52)*.5);
+            float lane=floor(flow.z*2.)*.5*(6.2831853/128.);
+            float fall=detail.z*(6.2831853/128.);
+            float current=sin(lane*29.+sin(fall*3.+lane*7.)*.65);
+            float air=smoothstep(.24,.94,sin(fall*8.+lane*55.)+sin(fall*4.-lane*11.)*.5);
             float froth=smoothstep(.57,.98,current)*(.12+.78*air);
             vec3 tint=mix(vec3(.062,.35,.58),vec3(.18,.73,.82),.54+.35*current);
             texel=vec4(mix(tint,vec3(.86,1.,1.),froth),.59+froth*.4);

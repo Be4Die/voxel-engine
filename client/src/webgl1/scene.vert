@@ -34,14 +34,16 @@ void main(){
     }
     if(clock.z<.5 && a.w>=128.) p.y+=sin(clock.x*1.6+p.x*.118+p.z*.087)*.24+sin(p.z*.179-p.x*.063-clock.x*1.14)*.135;
     flow=vec3(mod(clock.x,1000.),abs(n.y),mod((p.x+p.z)*.35,6.2831853));
-    if(abs(n.y)<.5){
-        flow.z=mod(p.x+p.z,128.);
-        detail.z=mod(p.y,256.);
-    }
     gl_Position=vp*p;
     gl_Position.z=2.*gl_Position.z-gl_Position.w;
     float ao=.7+.10*mod(floor(a.w/8.),4.);
     detail=vec4(floor(b.w/16.),(1.-ao)/.3,mod(vec2(dot(p.xz,vec2(.231,.107)),dot(p.xz,vec2(.118,-.403))),128.*6.2831853));
+    if(abs(n.y)<.5){
+        // Wrap the origin, not individual vertices across a tile boundary.
+        // The fragment harmonics repeat every 128 world units.
+        flow.z=mod(model[3].x+model[3].z,128.)+a.x+a.z;
+        detail.z=mod(model[3].y+clock.x*25.,128.)+a.y;
+    }
     float lum=max(max(mod(b.w,16.),floor(b.w/16.))/15.,.07);
     float ndl=max(dot(n,sun),0.);
     float shade=d<2.?.75:(d<3.?.45:(d<4.?1.:.85));
