@@ -5,12 +5,16 @@ use std::{io, sync::Arc};
 use tokio::{
     net::TcpListener,
     sync::{Semaphore, mpsc},
+    task::JoinSet,
     time::{Duration, timeout},
 };
 use tokio_tungstenite::{
     accept_async_with_config,
     tungstenite::{Message, protocol::WebSocketConfig},
 };
+const CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(350);
+
 pub type Peer = u64;
 pub type Sender = mpsc::Sender<Vec<u8>>;
 pub enum Event {
@@ -59,6 +63,8 @@ pub async fn listen(
 ) -> io::Result<()> {
     listen_with_tls(socket, events, max_peers, None).await
 }
+/// Dropping the simulation's event receiver stops acceptance and closes
+/// established sockets. All peers share one shutdown deadline.
 pub async fn listen_with_tls(
     socket: TcpListener,
     events: mpsc::Sender<Event>,
@@ -67,8 +73,19 @@ pub async fn listen_with_tls(
 ) -> io::Result<()> {
     let slots = Arc::new(Semaphore::new(max_peers));
     let mut counter = 0u64;
+    let mut peers = JoinSet::new();
     loop {
-        let (stream, _) = socket.accept().await?;
+        let (stream, _) = tokio::select! {
+            biased;
+            _ = events.closed() => break,
+            Some(joined) = peers.join_next(), if !peers.is_empty() => {
+                if let Err(e) = joined {
+                    eprintln!("WebSocket handler failed: {e}");
+                }
+                continue;
+            }
+            accepted = socket.accept() => accepted?,
+        };
         let Ok(permit) = slots.clone().try_acquire_owned() else {
             continue;
         };
@@ -76,7 +93,7 @@ pub async fn listen_with_tls(
         let tls = tls.clone();
         counter = counter.wrapping_add(1);
         let id = counter;
-        tokio::spawn(async move {
+        peers.spawn(async move {
             let _permit = permit;
             if stream.set_nodelay(true).is_err() {
                 return;
@@ -100,6 +117,26 @@ pub async fn listen_with_tls(
             let _ = tx.send(Event::Disconnected(id)).await;
         });
     }
+    drop(socket);
+    // A half-open TLS handshake or a stalled socket write must not hold
+    // the listener open for the normal connection timeout.
+    let drain = async {
+        while let Some(joined) = peers.join_next().await {
+            joined.map_err(io::Error::other)?;
+        }
+        Ok(())
+    };
+    match timeout(SHUTDOWN_TIMEOUT, drain).await {
+        Ok(result) => result,
+        Err(_) => {
+            eprintln!(
+                "WebSocket shutdown deadline reached, cancelling {} tasks",
+                peers.len()
+            );
+            peers.shutdown().await;
+            Ok(())
+        }
+    }
 }
 async fn serve(
     stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -117,10 +154,16 @@ async fn serve(
     )
     .await??;
     let (writer, mut rx) = mpsc::channel(128);
-    tx.send(Event::Connected(id, writer)).await?;
+    if tx.send(Event::Connected(id, writer)).await.is_err() {
+        timeout(CLOSE_TIMEOUT, socket.close(None)).await??;
+        return Ok(());
+    }
     let mut last = tokio::time::Instant::now();
+    let stopping = tx.closed();
+    tokio::pin!(stopping);
     loop {
         tokio::select! {
+            _ = &mut stopping => break,
             msg=socket.next()=>match msg.transpose()?{
                 Some(Message::Binary(data))=>{
                     last=tokio::time::Instant::now();
@@ -135,12 +178,20 @@ async fn serve(
                             if std::env::var_os("ENGINE_TRACE_TRANSPORT").is_some(){
                                 eprintln!("peer {id}: waiting for simulation inbox");
                             }
-                            timeout(Duration::from_secs(2),tx.send(event)).await??;
+                            if timeout(Duration::from_secs(2),tx.send(event)).await?.is_err() {
+                                break;
+                            }
                         }
                     }
                 }
                 Some(Message::Ping(_))=>{timeout(Duration::from_secs(3),socket.flush()).await??;}
                 Some(Message::Pong(_))=>{},
+                Some(Message::Close(_))=>{
+                    // Tungstenite queues the reply when reading Close.
+                    timeout(CLOSE_TIMEOUT,socket.flush()).await??;
+                    return Ok(());
+                }
+                None=>return Ok(()),
                 _=>break,
             },
             data=rx.recv()=>{
@@ -150,6 +201,18 @@ async fn serve(
             _=tokio::time::sleep_until(last+Duration::from_secs(60))=>break,
         }
     }
+    timeout(CLOSE_TIMEOUT, async {
+        socket.close(None).await?;
+        // Drain commands already in transit until the peer replies. Dropping
+        // a TCP socket with unread data can reset it before Close is seen.
+        while let Some(frame) = socket.next().await {
+            if frame?.is_close() {
+                break;
+            }
+        }
+        Ok::<_, tokio_tungstenite::tungstenite::Error>(())
+    })
+    .await??;
     Ok(())
 }
 

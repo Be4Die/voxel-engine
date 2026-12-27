@@ -941,9 +941,26 @@ impl WgpuRenderer {
         calls
     }
 }
+#[cfg(target_os = "android")]
+mod android;
+
+// Keep the window alive across surface loss, including NativeActivity windows
+// whose lifetime is bounded by InitWindow and TerminateWindow.
+trait PresentWindow: DisplayAndWindowHandle + std::fmt::Debug {
+    fn size(&self) -> [u32; 2];
+    fn before_present(&self) {}
+}
+impl PresentWindow for Window {
+    fn size(&self) -> [u32; 2] {
+        self.inner_size().into()
+    }
+    fn before_present(&self) {
+        self.pre_present_notify();
+    }
+}
 struct SurfaceState {
     instance: Instance,
-    window: Arc<Window>,
+    window: Arc<dyn PresentWindow>,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     #[cfg(target_arch = "wasm32")]
@@ -972,6 +989,13 @@ impl Display {
                 });
             }
         }
+        Self::open_surface(window, atlas, paths).await
+    }
+    async fn open_surface(
+        window: Arc<dyn PresentWindow>,
+        atlas: &[u8],
+        paths: &[Backends],
+    ) -> Result<Self, String> {
         let mut failures = Vec::new();
         for &path in paths {
             match Self::try_open(window.clone(), atlas, path).await {
@@ -982,7 +1006,7 @@ impl Display {
         Err(failures.join(", "))
     }
     async fn try_open(
-        window: Arc<Window>,
+        window: Arc<dyn PresentWindow>,
         atlas: &[u8],
         backends: Backends,
     ) -> Result<Self, String> {
@@ -1015,9 +1039,9 @@ impl Display {
             })
             .await
             .map_err(|e| e.to_string())?;
-        let size = window.inner_size();
+        let [width, height] = window.size();
         let mut config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .get_default_config(&adapter, width.max(1), height.max(1))
             .ok_or("surface unsupported")?;
         if let Some(format) = surface
             .get_capabilities(&adapter)
@@ -1137,7 +1161,7 @@ impl Display {
             #[cfg(not(target_arch = "wasm32"))]
             None,
         );
-        state.window.pre_present_notify();
+        state.window.before_present();
         frame.present();
         Ok(())
     }

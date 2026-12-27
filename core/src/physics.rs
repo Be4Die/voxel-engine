@@ -81,7 +81,13 @@ impl Controller<'_> {
         let half = width * 0.5;
         let separation = self.margin * 2.;
         let mut last = None;
-        let mut collision = |bounds: Aabb| {
+        let mut collision = |mut bounds: Aabb| {
+            // The floor response holds the feet slightly above the surface.
+            // Account for that offset at the head so an N-cell character
+            // can pass through an N-cell opening. Keep thin hitboxes intact.
+            if height.fract() == 0. {
+                bounds.max[1] -= separation;
+            }
             let cells = bounds.cells(self.margin);
             if let Some((prev, result)) = last
                 && prev == cells
@@ -135,6 +141,11 @@ impl Controller<'_> {
                 if vel[axis] > 0. {
                     let extent = if vertical { height } else { half };
                     pos[axis] = (pos[axis] + extent).floor() - extent - separation;
+                    // Jumping in a tight passage must not push the feet
+                    // below the floor and trigger penetration recovery.
+                    if vertical {
+                        pos[axis] = pos[axis].max(prev);
+                    }
                 } else if vel[axis] < 0. {
                     if vertical {
                         // Resolve from the previous top face to retain fractional heights.
@@ -182,6 +193,56 @@ mod tests {
             grounded: true,
             width: 1.,
             height: 2.,
+        }
+    }
+    #[test]
+    fn exact_height_doorway_and_single_voxel_lintel() {
+        for height in [4., 16.] {
+            for clearance in [height, height - 1.] {
+                let mut b = Motion {
+                    pos: [-4., 0.002, 0.],
+                    height,
+                    width: 1.,
+                    vel: [6., -1., 0.],
+                    grounded: true,
+                };
+                SLIDE.move_and_slide(&mut b, 1., |cells| {
+                    cells.min[1] < 0
+                        || (cells.min[0] <= 0
+                            && cells.max[0] >= 0
+                            && cells.min[1] <= clearance as i32
+                            && cells.max[1] >= clearance as i32)
+                });
+                assert_eq!(b.pos[0] > 1., clearance == height);
+                assert!(b.grounded);
+            }
+        }
+        let mut thin = Motion {
+            height: 0.25,
+            vel: [3., 0., 0.],
+            grounded: false,
+            ..body()
+        };
+        SLIDE.move_and_slide(&mut thin, 1., |c| {
+            c.max[0] >= 1 && c.min[1] <= 0 && c.max[1] >= 0
+        });
+        assert!(thin.pos[0] < 0.5);
+    }
+    #[test]
+    fn jumping_under_a_low_ceiling_keeps_the_feet_out_of_the_floor() {
+        let mut b = Motion {
+            pos: [0., 0.002, 0.],
+            height: 16.,
+            ..body()
+        };
+        for _ in 0..8 {
+            for rise in [1., -1.] {
+                b.vel = [0., rise, 0.];
+                SLIDE.move_and_slide(&mut b, 1., |c| c.min[1] < 0 || c.max[1] >= 16);
+                assert!((b.pos[1] - 0.002).abs() < 0.0001);
+                assert_eq!(b.vel[1], 0.);
+            }
+            assert!(b.grounded);
         }
     }
     #[test]

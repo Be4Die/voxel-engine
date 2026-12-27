@@ -11,6 +11,10 @@ pub struct Vertex {
     pub light: u8,
 }
 const _: () = assert!(size_of::<Vertex>() == 8);
+/// OR into normal_ao on static quads in the transparent pass. Glass
+/// uses the atlas colour, with denser edges at eight-texel intervals.
+/// Bit 6 with bit 5 remains the older tall-grass encoding.
+pub const GLASS_SURFACE: u8 = 0x40;
 #[derive(Default, Debug, Clone)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,

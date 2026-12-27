@@ -85,6 +85,8 @@ fn position(a:vec4u,b:vec4u,origin:vec3f,rot:mat3x3f)->vec3f{
     // With full sky light, the other nibble carries a material parameter.
     // On water this is optical depth. Corner AO encodes bank proximity.
     o.detail=vec2f(f32(b.w>>4u),1.-f32((a.w>>3u)&3u)/3.);
+    // A standalone bit 6 marks static glass, independent of atlas IDs.
+    if (a.w&224u)==64u { o.detail.x=-1.; }
     o.normal=n;
     // A normal offset in world texels follows map density even on devices
     // whose texture size limit clamps the requested quality.
@@ -145,9 +147,20 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
     var c=textureSampleGrad(atlas,atlas_sampler,st,dpdx(grad),dpdy(grad));
     let sun=frame.sun_fog.xyz;
     var n=normalize(in.normal);
-    let water=c.a<.99;
+    let glass=in.detail.x<0.;
+    let water=!glass && c.a<.99;
+    let emissive=!water && c.a<.999;
     var gleam=vec3f(0.);
-    if water{
+    if glass {
+        // Draw only the front pane. Its rim remains visible at grazing angles.
+        if !front { discard; }
+        let edge=abs(fract(in.uv*.125)-.5);
+        let seam=smoothstep(.408,.472,max(edge.x,edge.y))*(1.-smoothstep(80.,225.,dist));
+        let rim=pow(1.-clamp(abs(dot(n,view)),0.,1.),3.);
+        let opacity=select(.16,.42,emissive)+seam*.43+rim*.28;
+        c=vec4f(c.rgb,min(.88,opacity));
+        gleam=frame.display_sky.rgb*(.18+.41*rim);
+    }else if water{
         let t=frame.eye_time.w;
         // World space ripples meet along the edges of independently meshed chunks.
         let p=floor(in.world.xz*2.)*.5;
@@ -238,7 +251,7 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
     }
     var rgb=c.rgb*(direct+ambient+indirect+local)*ao+gleam*(.12+.88*shadow);
     // Atlas alpha 254 is reserved for self-lit, opaque effects.
-    if !water && c.a<.999 { rgb=max(rgb,c.rgb); }
+    if emissive { rgb=max(rgb,c.rgb); }
     // Measure the optical path from the lens. Projected depth would move
     // the fog across the landscape on every camera turn.
     let range=dist/frame.sun_fog.w;

@@ -51,6 +51,10 @@ void main(){
         // Wrap only the origin so phase stays continuous within a quad.
         detail.zw=mod(model[3].xz,1024.)+(p.xz-model[3].xz);
     }
+    if(a.w>=64. && a.w<96.) {
+        detail.x=-1.;
+        detail.yzw=n;
+    }
     float lum=max(max(mod(b.w,16.),floor(b.w/16.))/15.,.07);
     float ndl=max(dot(n,sun),0.);
     float shade=d<2.?.75:(d<3.?.45:(d<4.?1.:.85));

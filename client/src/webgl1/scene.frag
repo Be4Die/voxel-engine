@@ -15,8 +15,16 @@ void main(){
     vec2 sample_uv=(tile+mod(floor(uv),8.)+.5)/128.;
     vec4 texel=texture2D(atlas,sample_uv);
     float dist=length(fog_ray);
-    bool water=texel.a<.99;
-    if(water){
+    bool glass=detail.x<0.;
+    bool water=!glass && texel.a<.99;
+    bool emissive=!water && texel.a<.999;
+    if(glass){
+        if(!gl_FrontFacing) discard;
+        vec2 edge=abs(fract(uv*.125)-.5);
+        float seam=smoothstep(.408,.472,max(edge.x,edge.y))*(1.-smoothstep(80.,225.,dist*light.w));
+        float rim=pow(1.-clamp(abs(dot(fog_ray,detail.yzw))/max(dist,.001),0.,1.),3.);
+        texel.a=min(.88,(emissive?.42:.16)+seam*.43+rim*.28);
+    }else if(water){
         float t=flow.x;
         if(flow.y<.5){
             if(!gl_FrontFacing && sky.a<.5) discard;
@@ -54,7 +62,7 @@ void main(){
         }
     }
     vec3 rgb=texel.rgb*light.rgb;
-    if(!water && texel.a<.999)rgb=max(rgb,texel.rgb);
+    if(emissive)rgb=max(rgb,texel.rgb);
     float aerial=.24*smoothstep(300.,3600.,dist*light.w);
     float fog=mix(aerial,1.,smoothstep(.47,.96,dist));
     if(sky.a>.5){
