@@ -3,6 +3,7 @@ uniform mat4 vp,model;
 uniform vec3 sun,direct,clock,eye;
 uniform vec4 grass_contact;
 uniform mediump vec4 sky;
+varying mediump vec3 fog_ray;
 varying mediump vec2 uv;
 varying mediump vec2 tile;
 varying mediump vec4 light;
@@ -32,25 +33,33 @@ void main(){
         p.xz+=bend*rise;
         p.y+=b.y*(rise-1.);
     }
-    if(clock.z<.5 && a.w>=128.) p.y+=sin(clock.x*1.6+p.x*.118+p.z*.087)*.24+sin(p.z*.179-p.x*.063-clock.x*1.14)*.135;
-    flow=vec3(mod(clock.x,1000.),abs(n.y),mod((p.x+p.z)*.35,6.2831853));
+    if(clock.z<.5 && a.w>=128.){
+        float swell=sin(clock.x*1.6+p.x*.118+p.z*.087)*.24+sin(p.z*.179-p.x*.063-clock.x*1.14)*.135;
+        p.y+=swell*(1.-smoothstep(210.,495.,distance(p.xyz,eye)));
+    }
+    flow=vec3(mod(clock.x,1000.),abs(n.y),0.);
     gl_Position=vp*p;
     gl_Position.z=2.*gl_Position.z-gl_Position.w;
     float ao=.7+.10*mod(floor(a.w/8.),4.);
-    detail=vec4(floor(b.w/16.),(1.-ao)/.3,mod(vec2(dot(p.xz,vec2(.231,.107)),dot(p.xz,vec2(.118,-.403))),128.*6.2831853));
+    detail=vec4(floor(b.w/16.),(1.-ao)/.3,0.,0.);
     if(abs(n.y)<.5){
         // Wrap the origin, not individual vertices across a tile boundary.
         // The fragment harmonics repeat every 128 world units.
         flow.z=mod(model[3].x+model[3].z,128.)+a.x+a.z;
         detail.z=mod(model[3].y+clock.x*25.,128.)+a.y;
+    }else{
+        // Wrap only the origin so phase stays continuous within a quad.
+        detail.zw=mod(model[3].xz,1024.)+(p.xz-model[3].xz);
     }
     float lum=max(max(mod(b.w,16.),floor(b.w/16.))/15.,.07);
     float ndl=max(dot(n,sun),0.);
     float shade=d<2.?.75:(d<3.?.45:(d<4.?1.:.85));
     vec3 ambient=sky.rgb*(.25+.4*lum);
     vec3 diffuse=direct*shade*step(.001,ndl)*(.4*ndl+.6);
-    float fog=clamp(2.*gl_Position.w/max(1.,clock.y)-1.,0.,1.);
-    light=vec4(ao*(ambient+diffuse+sky.rgb*.08*max(n.y,0.)+vec3(.25,.35,.15)*(1.-abs(n.y))*.15),fog);
+    // Scale before interpolation so even a mediump fragment shader can
+    // compute radial distance on long quads without squaring world units.
+    fog_ray=(p.xyz-eye)/max(1.,clock.y);
+    light=vec4(ao*(ambient+diffuse+sky.rgb*.08*max(n.y,0.)+vec3(.25,.35,.15)*(1.-abs(n.y))*.15),clock.y);
     uv=b.xy;
     tile=vec2(mod(b.z,16.),floor(b.z/16.))*8.;
     if(clock.z>.5)light=vec4(sqrt(b.xyz/255.),-1.);

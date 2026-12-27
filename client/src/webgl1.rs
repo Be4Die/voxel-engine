@@ -357,7 +357,7 @@ impl WebGl1 {
         }
         let aspect = width as f32 / height as f32;
         let vp = camera.matrix(aspect);
-        visible_draws(vp, camera.eye, draws, &mut self.visible, |_, _| {});
+        visible_draws(vp, camera, draws, &mut self.visible, |_, _| {});
         let frame = self.frame.get();
         let l = frame.lighting;
         let [r, g, b] = camera.sky.map(|c| {

@@ -1,5 +1,6 @@
 precision mediump float;
 uniform vec4 sky;
+varying mediump vec3 fog_ray;
 uniform sampler2D atlas;
 varying mediump vec2 uv;
 varying mediump vec2 tile;
@@ -7,10 +8,15 @@ varying mediump vec4 light;
 varying mediump vec3 flow;
 varying mediump vec4 detail;
 void main(){
+    if(light.w<0.){
+        gl_FragColor=vec4(light.rgb,1.);
+        return;
+    }
     vec2 sample_uv=(tile+mod(floor(uv),8.)+.5)/128.;
     vec4 texel=texture2D(atlas,sample_uv);
-    if(texel.a<.99 && light.w>=0.){
-        vec2 st=uv*.125;
+    float dist=length(fog_ray);
+    bool water=texel.a<.99;
+    if(water){
         float t=flow.x;
         if(flow.y<.5){
             if(!gl_FrontFacing && sky.a<.5) discard;
@@ -22,17 +28,42 @@ void main(){
             vec3 tint=mix(vec3(.062,.35,.58),vec3(.18,.73,.82),.54+.35*current);
             texel=vec4(mix(tint,vec3(.86,1.,1.),froth),.59+froth*.4);
         }else{
-            vec2 a=floor(fract(st+vec2(.08,.05)*t)*8.);
-            vec2 b=floor(fract(st*1.15-vec2(.05,.08)*t)*8.);
-            vec3 c=(texture2D(atlas,(tile+a+.5)/128.).rgb+texture2D(atlas,(tile+b+.5)/128.).rgb)*.5;
-            float crest=sin(detail.z+t*1.63)*.6+cos(detail.w-t*1.27)*.4;
-            float depth=smoothstep(0.,13.,detail.x);
-            float foam=smoothstep(.70,.94,detail.y+.18*crest);
-            c=c*.14+mix(vec3(.076,.65,.63),vec3(.048,.25,.46),depth)+crest*.055;
-            texel=vec4(mix(c,vec3(.72,.97,.94),foam*.86),min(.93,.42+depth*.39+foam*.34));
+            float d=dist*light.w;
+            float distant=smoothstep(245.,500.,d);
+            float ripple=1.-smoothstep(64.,420.,d);
+            vec2 q=mix(detail.zw,floor(detail.zw*.25)*4.,distant)*(6.2831853/1024.);
+            float current=sin(dot(q,vec2(2.,4.))+.32*t);
+            float swell=sin(dot(q,vec2(12.,6.))+.57*t+1.25*current);
+            float drift=cos(dot(q,vec2(15.,-23.))-.69*t+.82*swell+1.1*current);
+            float chop=1.-smoothstep(900.,2450.,d);
+            float wave=mix(current,.41*current+.31*swell+.28*drift,chop);
+            float crest=0.;
+            if(ripple>0.){
+                crest=sin(dot(q,vec2(38.,17.))+t*1.63+2.1*swell)*ripple;
+            }
+            float depth=mix(smoothstep(0.,13.,detail.x),1.,distant);
+            float foam=smoothstep(.70,.94,detail.y+.18*crest)*(1.-distant);
+            vec3 slope=vec3(.035*swell,0.,.052*drift)*chop;
+            float rim=1.-clamp(abs(dot(fog_ray,vec3(0.,1.,0.)+slope))/max(dist,.001),0.,1.);
+            rim*=rim;
+            vec3 c=mix(vec3(.076,.56,.58),vec3(.018,.232,.292),depth)+crest*.04;
+            c+=texel.rgb*(.09*ripple)+vec3(.013,.025,.027)*wave;
+            c=mix(c,sky.rgb*vec3(.72,.79,.84),.15+.53*rim+.036*wave);
+            float alpha=mix(min(.93,.42+depth*.39+rim*.36+foam*.34),1.,distant);
+            texel=vec4(mix(c,vec3(.72,.97,.94),foam*.86),alpha);
         }
     }
-    vec3 rgb=mix(texel.rgb*light.rgb,sky.rgb,light.w);
-    if(texel.a>.99 && texel.a<.999)rgb=max(rgb,texel.rgb);
-    gl_FragColor=light.w<0.?vec4(light.rgb,1.):vec4(rgb,texel.a);
+    vec3 rgb=texel.rgb*light.rgb;
+    if(!water && texel.a<.999)rgb=max(rgb,texel.rgb);
+    float aerial=.24*smoothstep(300.,3600.,dist*light.w);
+    float fog=mix(aerial,1.,smoothstep(.47,.96,dist));
+    if(sky.a>.5){
+        rgb=mix(rgb*vec3(.57,.94,1.),vec3(.025,.31,.43),.15+.32*smoothstep(.01,.33,dist));
+        fog=smoothstep(.06,.92,dist);
+        if(water && flow.y>.5){
+            fog=1.-(1.-fog)*smoothstep(.015,.23,abs(fog_ray.y)/max(dist,.001));
+        }
+    }
+    rgb=mix(rgb,sky.rgb,fog);
+    gl_FragColor=vec4(rgb,texel.a);
 }

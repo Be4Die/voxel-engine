@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 pub struct FrameProfile {
     /// CPU encoding and queue submission. Excludes GPU wait and mapping.
     pub submit: Duration,
-    /// From shadow pass start through end of geometry, including the sky.
+    /// From first world pass through end of geometry, including the sky.
     /// Excludes UI, presentation and readback. None without timestamp support.
     pub gpu_scene: Option<Duration>,
+    /// Zero when shadow mapping is disabled and timestamp queries are available.
     pub shadow: Option<Duration>,
     pub geometry: Option<Duration>,
     /// Geometry and shadow passes, excluding clouds, sky and UI.
@@ -49,11 +50,19 @@ impl Timer {
             end_of_pass_write_index: Some(start + 1),
         }
     }
-    pub(super) fn resolve(&self, encoder: &mut CommandEncoder) {
-        encoder.resolve_query_set(&self.set, 0..4, &self.resolve, 0);
+    pub(super) fn resolve(&self, encoder: &mut CommandEncoder, first_pass: bool) {
+        // Resolving unwritten queries can block indefinitely on Vulkan.
+        let start = if first_pass { 0 } else { 2 };
+        encoder.resolve_query_set(&self.set, start..4, &self.resolve, 0);
         encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, 32);
     }
-    fn read(&self, device: &Device, queue: &Queue) -> Result<[Duration; 3], String> {
+    fn read(
+        &self,
+        device: &Device,
+        queue: &Queue,
+        shadows: bool,
+        sky: bool,
+    ) -> Result<[Duration; 3], String> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.readback.slice(..).map_async(MapMode::Read, move |r| {
             let _ = tx.send(r);
@@ -72,7 +81,14 @@ impl Timer {
                 (dt as f64 * f64::from(queue.get_timestamp_period())).round() as u64,
             )
         };
-        let times = [delta(0, 3), delta(0, 1), delta(2, 3)];
+        // With shadows disabled the first query pair measures the sky,
+        // or stays unused if the geometry pass is the only one.
+        let end = if shadows || sky { 3 } else { 1 };
+        let times = [
+            delta(0, end),
+            if shadows { delta(0, 1) } else { Duration::ZERO },
+            delta(end - 1, end),
+        ];
         drop(data);
         self.readback.unmap();
         Ok(times)
@@ -112,7 +128,16 @@ impl Capture {
         let calls = r.draw(view, camera, draws, ui, self.timer.as_ref());
         let submit = start.elapsed();
         let times = if let Some(timer) = &self.timer {
-            Some(timer.read(&r.device, &r.queue)?)
+            let sky = r
+                .sky
+                .get_mut()
+                .is_some_and(|d| !d.get_mut().unwrap().frame.lighting.submerged);
+            Some(timer.read(
+                &r.device,
+                &r.queue,
+                r.shadow.quality != ShadowQuality::Off,
+                sky,
+            )?)
         } else {
             r.device
                 .poll(PollType::wait_indefinitely())

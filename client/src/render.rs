@@ -13,6 +13,9 @@ use winit::window::Window;
 mod profile;
 #[cfg(not(target_arch = "wasm32"))]
 pub use profile::FrameProfile;
+pub(crate) mod shadow;
+use shadow::ShadowMap;
+pub use shadow::ShadowQuality;
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -24,6 +27,7 @@ struct Uniform {
     display_sky: [f32; 4],
     sky_vp: [f32; 16],
     light_vp: [f32; 16],
+    shadow: [f32; 4],
     ambient: [f32; 4],
     direct: [f32; 4],
     fog: [f32; 4],
@@ -67,6 +71,7 @@ pub struct GpuMesh {
     pub(crate) lines: bool,
     pub(crate) shared: bool,
     pub(crate) buffers: MeshBuffers,
+    /// Private GPU allocation. The shared quad index buffer is counted once per device.
     pub bytes: u64,
 }
 #[derive(Clone, Copy)]
@@ -99,7 +104,7 @@ pub(crate) fn frustum(vp: Mat4) -> [Vec4; 6] {
 
 pub(crate) fn visible_draws(
     vp: Mat4,
-    eye: Vec3,
+    camera: &Camera,
     draws: &[Draw],
     visible: &mut Vec<(usize, f32)>,
     mut visit: impl FnMut(usize, &Draw),
@@ -108,11 +113,13 @@ pub(crate) fn visible_draws(
     visible.clear();
     for (i, d) in draws.iter().enumerate() {
         visit(i, d);
-        if planes
-            .iter()
-            .all(|p| p.dot(d.center.extend(1.)) >= -d.radius)
+        let distance = d.center.distance_squared(camera.eye);
+        if distance <= (camera.far + d.radius).powi(2)
+            && planes
+                .iter()
+                .all(|p| p.dot(d.center.extend(1.)) >= -d.radius)
         {
-            visible.push((i, d.center.distance_squared(eye)));
+            visible.push((i, distance));
         }
     }
     visible.sort_unstable_by(|&(a, da), &(b, db)| {
@@ -148,6 +155,21 @@ enum Backend {
 }
 
 impl Renderer {
+    /// WebGL 1 retains vertex ambient occlusion without a shadow-map pass.
+    pub fn supports_shadows(&self) -> bool {
+        matches!(&self.0, Backend::Wgpu(_))
+    }
+
+    /// Safe to call every frame. Reallocate depth storage only on a change.
+    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
+        match &mut self.0 {
+            Backend::Wgpu(r) if r.shadow.quality != quality => {
+                r.shadow = ShadowMap::new(&r.device, quality, r.shadow.layout.clone());
+            }
+            _ => {}
+        }
+    }
+
     /// Display the same indexed geometry as line pairs on all backends.
     pub fn set_wireframe(&mut self, enabled: bool) {
         match &mut self.0 {
@@ -212,11 +234,11 @@ impl Renderer {
 
 pub(crate) struct WgpuRenderer {
     sky: OnceLock<Mutex<Dome>>,
+    quad_indices: OnceLock<Buffer>,
     frame_layout: BindGroupLayout,
     shader: ShaderModule,
-    shadow_view: TextureView,
+    shadow: ShadowMap,
     shadow_pass: RenderPipeline,
-    shadow_bind: BindGroup,
     casters: Vec<usize>,
     format: TextureFormat,
     device: Device,
@@ -262,6 +284,24 @@ fn transforms(device: &Device, count: usize) -> Buffer {
         mapped_at_creation: false,
     })
 }
+// Mesh::quad emits two possible diagonals depending on AO. A distant
+// surface normally uses just the first one. Verify the pattern exactly
+// before sharing one 192 KiB u16 buffer across the entire renderer.
+fn quad_pattern(vertices: usize, indices: &[u32]) -> bool {
+    (16..=65536).contains(&vertices)
+        && vertices.is_multiple_of(4)
+        && indices.len() == vertices / 4 * 6
+        && indices
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .enumerate()
+            .all(|(i, quad)| {
+                let v = 4 * i as u32;
+                *quad == [v, v + 1, v + 2, v, v + 2, v + 3]
+            })
+}
+
 fn short_indices(vertex_count: usize, original: &[u32], dst: &mut Vec<u16>) -> bool {
     if vertex_count > 65536 {
         return false;
@@ -296,7 +336,16 @@ impl GpuMesh {
         self
     }
 
-    pub(crate) fn new(device: &Device, _queue: &Queue, mesh: &Mesh) -> Option<GpuMesh> {
+    pub(crate) fn new(device: &Device, queue: &Queue, mesh: &Mesh) -> Option<GpuMesh> {
+        Self::upload(device, queue, mesh, None)
+    }
+
+    fn upload(
+        device: &Device,
+        _queue: &Queue,
+        mesh: &Mesh,
+        shared: Option<&OnceLock<Buffer>>,
+    ) -> Option<GpuMesh> {
         if mesh.indices.is_empty() {
             return None;
         }
@@ -322,23 +371,35 @@ impl GpuMesh {
         };
         let vertices = create(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX);
         thread_local! { static SHORT: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) }; }
-        let (indices, format) = SHORT.with_borrow_mut(|short| {
-            if short_indices(mesh.vertices.len(), &mesh.indices, short) {
-                (
-                    create(bytemuck::cast_slice(short), BufferUsages::INDEX),
-                    IndexFormat::Uint16,
-                )
-            } else {
-                (
-                    create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
-                    IndexFormat::Uint32,
-                )
-            }
-        });
+        let shared = shared.filter(|_| quad_pattern(mesh.vertices.len(), &mesh.indices));
+        let (indices, format) = if let Some(cache) = shared {
+            let buffer = cache.get_or_init(|| {
+                let pattern: Vec<_> = (0..=u16::MAX)
+                    .step_by(4)
+                    .flat_map(|v| [v, v + 1, v + 2, v, v + 2, v + 3])
+                    .collect();
+                create(bytemuck::cast_slice(&pattern), BufferUsages::INDEX)
+            });
+            (buffer.clone(), IndexFormat::Uint16)
+        } else {
+            SHORT.with_borrow_mut(|short| {
+                if short_indices(mesh.vertices.len(), &mesh.indices, short) {
+                    (
+                        create(bytemuck::cast_slice(short), BufferUsages::INDEX),
+                        IndexFormat::Uint16,
+                    )
+                } else {
+                    (
+                        create(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
+                        IndexFormat::Uint32,
+                    )
+                }
+            })
+        };
         Some(GpuMesh {
             lines: false,
             shared: false,
-            bytes: vertices.size() + indices.size(),
+            bytes: vertices.size() + if shared.is_some() { 0 } else { indices.size() },
             buffers: MeshBuffers::Wgpu {
                 vertices,
                 indices,
@@ -379,6 +440,49 @@ fn run_end<T>(draws: &[Draw<'_>], slots: &[T], start: usize, index: impl Fn(&T) 
     }
     end
 }
+// A material occupies 8x8 texels. Stop at 1x1 per material so neither
+// colour nor the water/emission flags in alpha can bleed across tiles.
+fn material_mips(atlas: &[u8]) -> Vec<u8> {
+    assert_eq!(atlas.len(), 128 * 128 * 4);
+    let mut levels = Vec::with_capacity((128 * 128 + 64 * 64 + 32 * 32 + 16 * 16) * 4);
+    levels.extend_from_slice(atlas);
+    for side in [128, 64, 32] {
+        let start = levels.len() - side * side * 4;
+        for y in (0..side).step_by(2) {
+            for x in (0..side).step_by(2) {
+                for channel in 0..4 {
+                    let i = start + (y * side + x) * 4 + channel;
+                    let a = u16::from(levels[i]) + u16::from(levels[i + 4]);
+                    let j = i + side * 4;
+                    let b = u16::from(levels[j]) + u16::from(levels[j + 4]);
+                    levels.push(((a + b + 2) / 4) as u8);
+                }
+            }
+        }
+    }
+    levels
+}
+
+#[test]
+fn material_mips_stop_at_individual_tiles() {
+    let mut base = vec![0; 128 * 128 * 4];
+    for (i, rgba) in base.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let tile = (i % 128 / 8 + i / 1024 * 16) as u8;
+        rgba.copy_from_slice(&[
+            tile,
+            (i % 2 * 200) as u8,
+            255,
+            if tile == 85 { 158 } else { 255 },
+        ]);
+    }
+    let mips = material_mips(&base);
+    let last = &mips[4 * (128 * 128 + 64 * 64 + 32 * 32)..];
+    assert_eq!(last.len(), 16 * 16 * 4);
+    for (i, rgba) in last.as_chunks::<4>().0.iter().enumerate() {
+        assert_eq!(*rgba, [i as u8, 100, 255, if i == 85 { 158 } else { 255 }]);
+    }
+}
+
 impl WgpuRenderer {
     /// Finish the cloud deck before a still capture instead of spreading its
     /// generation over the next several frames.
@@ -404,7 +508,6 @@ impl WgpuRenderer {
         height: u32,
         atlas: &[u8],
     ) -> Self {
-        assert_eq!(atlas.len(), 128 * 128 * 4);
         let texture = device.create_texture_with_data(
             &queue,
             &TextureDescriptor {
@@ -414,7 +517,7 @@ impl WgpuRenderer {
                     height: 128,
                     depth_or_array_layers: 1,
                 },
-                mip_level_count: 1,
+                mip_level_count: 4,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba8Unorm,
@@ -422,8 +525,14 @@ impl WgpuRenderer {
                 view_formats: &[],
             },
             util::TextureDataOrder::LayerMajor,
-            atlas,
+            &material_mips(atlas),
         );
+        let atlas_sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("voxel atlas"),
+            mipmap_filter: MipmapFilterMode::Linear,
+            lod_max_clamp: 3.,
+            ..Default::default()
+        });
         let view = texture.create_view(&Default::default());
         let uniform = device.create_buffer(&BufferDescriptor {
             label: Some("frame"),
@@ -449,10 +558,16 @@ impl WgpuRenderer {
                     binding: 1,
                     visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: false },
+                        sample_type: TextureSampleType::Float { filterable: true },
                         view_dimension: TextureViewDimension::D2,
                         multisampled: false,
                     },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
                     count: None,
                 },
             ],
@@ -469,31 +584,13 @@ impl WgpuRenderer {
                     binding: 1,
                     resource: BindingResource::TextureView(&view),
                 },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::Sampler(&atlas_sampler),
+                },
             ],
         });
         let frame_layout = layout;
-        let shadow_view = device
-            .create_texture(&TextureDescriptor {
-                label: Some("directional depth"),
-                size: Extent3d {
-                    width: 2048,
-                    height: 2048,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: DEPTH,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            compare: Some(CompareFunction::LessEqual),
-            min_filter: FilterMode::Linear,
-            mag_filter: FilterMode::Linear,
-            ..Default::default()
-        });
         let shadow_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("directional texture"),
             entries: &[
@@ -512,20 +609,6 @@ impl WgpuRenderer {
                     visibility: ShaderStages::FRAGMENT,
                     ty: BindingType::Sampler(SamplerBindingType::Comparison),
                     count: None,
-                },
-            ],
-        });
-        let shadow_bind = device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &shadow_layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(&shadow_view),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::Sampler(&sampler),
                 },
             ],
         });
@@ -599,9 +682,9 @@ impl WgpuRenderer {
             wireframe: false,
             water: pipeline(true, false, false, false),
             shadow_pass: pipeline(false, true, false, false),
-            shadow_bind,
-            shadow_view,
+            shadow: ShadowMap::new(&device, ShadowQuality::default(), shadow_layout),
             sky: OnceLock::new(),
+            quad_indices: OnceLock::new(),
             casters: vec![],
             shader,
             frame_layout,
@@ -630,7 +713,7 @@ impl WgpuRenderer {
         dome.lock().unwrap().frame = frame;
     }
     pub fn upload(&self, mesh: &Mesh) -> Option<GpuMesh> {
-        GpuMesh::new(&self.device, &self.queue, mesh)
+        GpuMesh::upload(&self.device, &self.queue, mesh, Some(&self.quad_indices))
     }
     fn draw(
         &mut self,
@@ -643,16 +726,7 @@ impl WgpuRenderer {
         let mut calls = 0;
         let vp = camera.matrix(self.width as f32 / self.height as f32);
         let sun = camera.sun.try_normalize().unwrap_or(Vec3::Y);
-        let snap = 1200. / 2048.;
-        let target = (camera.eye / snap).floor() * snap;
-        let up = if sun.y.abs() > 0.999 {
-            Vec3::Z
-        } else {
-            Vec3::Y
-        };
-        let light_vp =
-            glam::camera::rh::proj::directx::orthographic(-600., 600., -600., 600., 1., 4500.)
-                * glam::camera::rh::view::look_to_mat4(target + sun * 2000., -sun, up);
+        let shadow = self.shadow.camera(camera, sun, vp);
         let sky_vp = glam::camera::rh::proj::directx::perspective(
             camera.fov,
             self.width as f32 / self.height as f32,
@@ -683,7 +757,11 @@ impl WgpuRenderer {
                 f32::from(light.submerged),
             ],
             sky_vp: sky_vp.to_cols_array(),
-            light_vp: light_vp.to_cols_array(),
+            light_vp: shadow
+                .as_ref()
+                .map_or(Mat4::IDENTITY, |s| s.vp)
+                .to_cols_array(),
+            shadow: shadow.as_ref().map_or([0.; 4], |s| s.params),
             ambient: light.ambient.extend(0.).to_array(),
             direct: light.direct.extend(light.intensity).to_array(),
             fog: [
@@ -703,14 +781,11 @@ impl WgpuRenderer {
         };
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));
-        let sun_planes = frustum(light_vp);
         self.casters.clear();
-        visible_draws(vp, camera.eye, draws, &mut self.visible, |i, d| {
+        visible_draws(vp, camera, draws, &mut self.visible, |i, d| {
             if !d.transparent
                 && !d.mesh.lines
-                && sun_planes
-                    .iter()
-                    .all(|p| p.dot(d.center.extend(1.)) >= -d.radius)
+                && shadow.as_ref().is_some_and(|s| s.casts(d.center, d.radius))
             {
                 self.casters.push(i);
             }
@@ -737,16 +812,16 @@ impl WgpuRenderer {
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let dome = dome.map(|d| {
-            d.prepare(&self.device, &self.queue, camera, sky_vp, light_vp);
+            d.prepare(&self.device, &self.queue, camera, sky_vp, shadow.as_ref());
             &*d
         });
-        {
+        if shadow.is_some() {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("sun depth"),
                 #[cfg(not(target_arch = "wasm32"))]
                 timestamp_writes: timer.map(|t| t.pass(0)),
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
+                    view: &self.shadow.view,
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.),
                         store: StoreOp::Store,
@@ -799,6 +874,8 @@ impl WgpuRenderer {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(color_attachment(load))],
                 depth_stencil_attachment: Some(depth_attachment()),
+                #[cfg(not(target_arch = "wasm32"))]
+                timestamp_writes: timer.filter(|_| shadow.is_none()).map(|t| t.pass(0)),
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.bindings, &[]);
@@ -820,7 +897,7 @@ impl WgpuRenderer {
             };
             pass.set_pipeline(opaque);
             pass.set_bind_group(0, &self.bindings, &[]);
-            pass.set_bind_group(1, &self.shadow_bind, &[]);
+            pass.set_bind_group(1, &self.shadow.bind, &[]);
             let mut current = opaque;
             let mut slot = 0;
             while slot < self.visible.len() {
@@ -855,7 +932,10 @@ impl WgpuRenderer {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(t) = timer {
-            t.resolve(&mut encoder);
+            t.resolve(
+                &mut encoder,
+                shadow.is_some() || (dome.is_some() && !light.submerged),
+            );
         }
         self.queue.submit([encoder.finish()]);
         calls
@@ -1191,6 +1271,19 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_quad_topology_preserves_ao_and_index_limits() {
+        let mut mesh = Mesh::default();
+        for _ in 0..16384 {
+            mesh.quad([0; 3], [1, 1], 3, crate::mesh::Face::lit(1));
+        }
+        assert!(quad_pattern(65536, &mesh.indices));
+        assert!(!quad_pattern(65540, &mesh.indices));
+        assert!(!quad_pattern(65536, &mesh.indices[1..]));
+        mesh.indices[..6].copy_from_slice(&[1, 2, 3, 1, 3, 0]);
+        assert!(!quad_pattern(65536, &mesh.indices));
+    }
+
     #[test]
     fn short_indices_boundaries_and_upload_alignment() {
         let mut tmp = Vec::new();

@@ -290,7 +290,7 @@ impl Dome {
         queue: &Queue,
         camera: &Camera,
         sky_vp: Mat4,
-        light_vp: Mat4,
+        shadow: Option<&crate::render::shadow::ShadowCamera>,
     ) {
         self.cloud_origin = self.clouds.update(device, queue, camera);
         self.visible.clear();
@@ -300,7 +300,6 @@ impl Dome {
                 .push(model.unwrap_or(Mat4::IDENTITY).to_cols_array());
         }
         let view = crate::render::frustum(sky_vp);
-        let light = crate::render::frustum(light_vp);
         let tile = self.clouds.config.tile_size;
         for (&[x, z], mesh) in &self.clouds.tiles {
             if mesh.is_none() {
@@ -308,8 +307,10 @@ impl Dome {
             }
             let origin = self.cloud_origin + Vec3::new(x as f32 * tile, 0., z as f32 * tile);
             let center = (origin + Vec3::splat(tile * 0.5)).extend(1.);
-            let passes =
-                [&view, &light].map(|planes| planes.iter().all(|p| p.dot(center) >= -tile));
+            let passes = [
+                !self.frame.lighting.submerged && view.iter().all(|p| p.dot(center) >= -tile),
+                shadow.is_some_and(|s| s.casts(center.truncate(), tile)),
+            ];
             if passes == [false, false] {
                 continue;
             }
