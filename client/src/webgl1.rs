@@ -376,7 +376,7 @@ impl WebGl1 {
         gl.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
         gl.use_program(Some(&self.scene));
         gl.bind_texture(Gl::TEXTURE_2D, Some(&self.atlas));
-        gl.uniform3f(Some(&self.sky), r, g, b);
+        gl.uniform4f(Some(&self.sky), r, g, b, f32::from(l.submerged));
         gl.uniform3fv_with_f32_array(Some(&self.eye), &camera.eye.to_array());
         gl.uniform4fv_with_f32_array(Some(&self.grass_contact), &camera.grass_uniform());
         gl.uniform3fv_with_f32_array(Some(&self.sun), &camera.sun.to_array());

@@ -1,5 +1,5 @@
 precision mediump float;
-uniform vec3 sky;
+uniform vec4 sky;
 uniform sampler2D atlas;
 varying mediump vec2 uv;
 varying mediump vec2 tile;
@@ -32,7 +32,7 @@ void main(){
             texel=vec4(mix(c,vec3(.72,.97,.94),foam*.86),min(.93,.42+depth*.39+foam*.34));
         }
     }
-    vec3 rgb=mix(texel.rgb*light.rgb,sky,light.w);
+    vec3 rgb=mix(texel.rgb*light.rgb,sky.rgb,light.w);
     if(texel.a>.99 && texel.a<.999)rgb=max(rgb,texel.rgb);
     gl_FragColor=light.w<0.?vec4(light.rgb,1.):vec4(rgb,texel.a);
 }
