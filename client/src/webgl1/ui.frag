@@ -1,7 +1,12 @@
-precision mediump float;
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+#define UI_PRECISION highp
+#else
+#define UI_PRECISION mediump
+#endif
+precision UI_PRECISION float;
 uniform sampler2D atlas;
-varying mediump vec2 uv;
-varying mediump vec4 bounds;
+varying UI_PRECISION vec2 uv;
+varying UI_PRECISION vec4 bounds;
 varying lowp vec4 tint;
 void main(){
     vec2 p=bounds.z<0.

@@ -5,7 +5,7 @@ use engine_core::binary::invalid;
 use std::{collections::HashMap, io};
 use wgpu::*;
 
-pub(crate) const SIDE: u32 = 1024;
+pub(crate) const SIDE: u32 = 2048;
 pub type Tint = [u8; 4];
 /// Left, top, width, height in logical units.
 pub type Rect = [f32; 4];
@@ -56,17 +56,26 @@ struct Shelf {
     row: u32,
 }
 impl Shelf {
-    fn insert(&mut self, w: u32, h: u32) -> io::Result<Image> {
+    fn height(&self) -> u32 {
+        self.y + self.row
+    }
+
+    fn insert(&mut self, w: u32, h: u32, limit: u32) -> io::Result<Image> {
         if w == 0 || h == 0 || w > SIDE || h > SIDE {
             return Err(invalid("invalid UI image size"));
+        }
+        let y = if self.x + w > SIDE {
+            self.height()
+        } else {
+            self.y
+        };
+        if y + h > limit {
+            return Err(invalid("UI atlas full"));
         }
         if self.x + w > SIDE {
             self.y += self.row;
             self.x = 0;
             self.row = 0;
-        }
-        if self.y + h > SIDE || (self.y + h == SIDE && self.x + w == SIDE) {
-            return Err(invalid("UI atlas full"));
         }
         let image = Image {
             x: self.x,
@@ -88,9 +97,15 @@ struct UiGpu {
 pub struct Ui {
     gpu: Option<UiGpu>,
     shelf: Shelf,
+    fade: Image,
     uploads: Vec<(Image, Vec<u8>)>,
     quads: Vec<Quad>,
     font: FontRef<'static>,
+    fallback: Option<FontRef<'static>>,
+    // Persistent images pack from the top, disposable glyphs from the bottom.
+    text_shelf: Shelf,
+    reset_text: bool,
+    density: f32,
     glyphs: HashMap<(char, u8), Glyph>,
     scale: [f32; 2],
 }
@@ -104,6 +119,8 @@ fn instances(device: &Device, count: usize) -> Buffer {
 }
 
 impl Ui {
+    pub const ATLAS_BYTES: u64 = SIDE as u64 * SIDE as u64 * 4;
+
     pub fn new(device: &Device, format: TextureFormat, font: &'static [u8]) -> io::Result<Self> {
         let font = FontRef::try_from_slice(font).map_err(|_| invalid("invalid UI font"))?;
         let atlas = device.create_texture(&TextureDescriptor {
@@ -204,13 +221,20 @@ impl Ui {
         let mut ui = Self {
             gpu,
             shelf: Shelf::default(),
+            fade: WHITE_TEXEL,
             uploads: vec![],
             quads: Vec::with_capacity(1024),
             font,
+            fallback: None,
+            text_shelf: Shelf::default(),
+            reset_text: false,
+            density: 1.,
             glyphs: HashMap::new(),
             scale: [1.; 2],
         };
-        // Keep the first shelf fully available for full-width groups of sprites.
+        // One shared alpha ramp for panel lighting, in the same sprite batch.
+        let ramp = (0..64).rev().flat_map(|i| [255, 255, 255, i * 4]).collect();
+        ui.fade = ui.image([1, 64], ramp)?;
         ui.update(WHITE_TEXEL, vec![255; 4])?;
         Ok(ui)
     }
@@ -219,7 +243,9 @@ impl Ui {
         if w > SIDE || h > SIDE || rgba.len() != (w * h * 4) as usize {
             return Err(invalid("invalid UI pixels"));
         }
-        let img = self.shelf.insert(w, h)?;
+        let img = self
+            .shelf
+            .insert(w, h, SIDE - 1 - self.text_shelf.height())?;
         self.uploads.push((img, rgba));
         Ok(img)
     }
@@ -232,7 +258,19 @@ impl Ui {
     }
     /// Logical canvas scaled to the target. Coordinates start at the top left.
     pub fn begin(&mut self, [w, h]: [f32; 2]) {
+        self.begin_scaled([w, h], 1.);
+    }
+
+    /// The canvas is logical, but rasterize and position type in physical pixels.
+    pub fn begin_scaled(&mut self, [w, h]: [f32; 2], pixels_per_unit: f32) {
         self.quads.clear();
+        self.density = pixels_per_unit.max(f32::EPSILON);
+        // Never evict on a draw: quads already submitted still need these glyphs.
+        if self.reset_text {
+            self.glyphs.clear();
+            self.text_shelf = Shelf::default();
+            self.reset_text = false;
+        }
         self.scale = [2. / w.max(1.), -2. / h.max(1.)];
     }
     pub fn sprite(&mut self, img: Image, bounds: Rect, tint: Tint) {
@@ -258,6 +296,10 @@ impl Ui {
     }
     pub fn rect(&mut self, bounds: Rect, tint: Tint) {
         self.sprite(WHITE_TEXEL, bounds, tint)
+    }
+    /// Fade from tint at the upper edge to transparent at the lower edge.
+    pub fn fade(&mut self, bounds: Rect, tint: Tint) {
+        self.sprite_linear(self.fade, bounds, tint)
     }
     pub fn border(&mut self, [x, y, w, h]: Rect, width: f32, tint: Tint) {
         for r in [
@@ -318,64 +360,88 @@ impl Ui {
             self.quads.capacity() * size_of::<Quad>(),
         )
     }
+    pub fn set_fallback_font(&mut self, bytes: &'static [u8]) -> io::Result<()> {
+        self.fallback =
+            Some(FontRef::try_from_slice(bytes).map_err(|_| invalid("invalid fallback font"))?);
+        self.reset_text = true;
+        Ok(())
+    }
+
     fn glyph(&mut self, ch: char, px: u8) -> Glyph {
         if let Some(g) = self.glyphs.get(&(ch, px)) {
             return *g;
         }
-        let font = self.font.as_scaled(px as f32);
+        let face = if self.font.glyph_id(ch).0 == 0 {
+            self.fallback.as_ref().unwrap_or(&self.font)
+        } else {
+            &self.font
+        };
+        // ab_glyph scales the entire line box. Request an em of px pixels,
+        // keeping the centre of the ascenders / descenders in the layout box.
+        let height = px as f32 * face.height_unscaled()
+            / face.units_per_em().unwrap_or(face.height_unscaled());
+        let font = face.as_scaled(height);
         let id = font.glyph_id(ch);
+        let baseline = (font.ascent() + (px as f32 - height) * 0.5).round();
         let mut meta = Glyph {
             image: None,
             offset: [0.; 2],
             advance: font.h_advance(id),
         };
-        if let Some(g) = font
-            .outline_glyph(id.with_scale_and_position(px as f32, point(0., font.ascent().round())))
+        if let Some(g) = font.outline_glyph(id.with_scale_and_position(height, point(0., baseline)))
         {
             let bounds = g.px_bounds();
             let [w, h] = [bounds.width() as u32, bounds.height() as u32];
-            if w <= SIDE && h <= SIDE {
+            if w > 0 && h > 0 {
+                let Ok(mut img) = self.text_shelf.insert(w, h, SIDE - 1 - self.shelf.height())
+                else {
+                    self.reset_text = true;
+                    return meta;
+                };
+                img.y = SIDE - 1 - img.y - h;
                 let mut rgba = vec![255; (w * h * 4) as usize];
                 g.draw(|x, y, a| rgba[((x + y * w) * 4 + 3) as usize] = (a * 255.).round() as u8);
+                self.uploads.push((img, rgba));
                 meta.offset = [bounds.min.x, bounds.min.y];
-                meta.image = self.image([w, h], rgba).ok();
-                if meta.image.is_none() && ch != '?' {
-                    return self.glyph('?', px);
-                }
+                meta.image = Some(img);
             }
         }
         self.glyphs.insert((ch, px), meta);
         meta
     }
+    fn text_pixels(&self, size: f32) -> u8 {
+        (size * self.density).round().clamp(1., 128.) as u8
+    }
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
-        let px = size.round().clamp(10., 24.) as u8;
+        let px = self.text_pixels(size);
         text.chars()
             .map(|ch| self.glyph(ch, px).advance)
             .sum::<f32>()
-            * size
-            / px as f32
+            * (size / px as f32)
     }
     pub fn text(&mut self, pos: [f32; 2], text: &str, size: f32, tint: Tint) {
         self.label(pos, text, size, tint, f32::INFINITY);
     }
     pub fn label(&mut self, [x, y]: [f32; 2], text: &str, size: f32, tint: Tint, max_width: f32) {
-        let px = size.round().clamp(10., 24.) as u8;
-        let scale = size / px as f32;
-        let mut pen = x;
+        let px = self.text_pixels(size);
+        let advance = size / px as f32;
+        let unit = self.density.recip();
+        let mut pen = 0.;
         for ch in text.chars() {
             let g = self.glyph(ch, px);
-            let next = pen + g.advance * scale;
-            if next > x + max_width {
+            let next = pen + g.advance;
+            if next * advance > max_width {
                 break;
             }
             if let Some(img) = g.image {
+                let origin = ((x + pen * advance) * self.density).round();
                 self.sprite(
                     img,
                     [
-                        (pen + g.offset[0] * scale).round(),
-                        (y + g.offset[1] * scale).round(),
-                        img.w as f32 * scale,
-                        img.h as f32 * scale,
+                        (origin + g.offset[0]) * unit,
+                        ((y * self.density).round() + g.offset[1]) * unit,
+                        img.w as f32 * unit,
+                        img.h as f32 * unit,
                     ],
                     tint,
                 );
@@ -444,12 +510,14 @@ impl Ui {
 }
 
 #[test]
-fn atlas_packs_full_width_and_reserves_the_rect_texel() {
-    let mut shelf = Shelf::default();
-    for (w, h) in [(512, 512), (256, 384), (256, 512)] {
-        assert_eq!(shelf.insert(w, h).unwrap().y, 0);
-    }
-    assert_eq!(shelf.insert(1024, 511).unwrap().y, 512);
-    assert_eq!(shelf.insert(1023, 1).unwrap().y, 1023);
-    assert!(shelf.insert(1, 1).is_err());
+fn shelves_share_space_but_cannot_overwrite_the_other_or_the_white_texel() {
+    let (mut top, mut bottom) = (Shelf::default(), Shelf::default());
+    let limit = SIDE - 1;
+    top.insert(SIDE, 768, limit).unwrap();
+    bottom
+        .insert(10, limit - top.height(), limit - top.height())
+        .unwrap();
+    assert!(top.insert(1, 1, limit - bottom.height()).is_err());
+    assert!(bottom.insert(SIDE, 1, limit - top.height()).is_err());
+    assert_eq!(top.height() + bottom.height(), WHITE_TEXEL.y);
 }
