@@ -119,7 +119,7 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
     let dither=fract(52.9829189*fract(dot(pixel,vec2f(.06711056,.00583715))))*.002-.001;
     return frame.direct.rgb*max(0.,mix(rayleigh,mie,.75)*haze*frame.direct.a*.4*shaft+dither);
 }
-@fragment fn fragment(in:Out)->@location(0) vec4f{
+@fragment fn fragment(in:Out,@builtin(front_facing) front:bool)->@location(0) vec4f{
     let rel=select(frame.eye_time.xyz,frame.grass_contact.xyz,frame.grass_contact.w>0.)-in.world;
     let dist=length(rel);
     let view=rel/max(0.001,dist);
@@ -140,6 +140,8 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
         let crest=primary*.6+crosswave*.4;
         let coast=smoothstep(.70,.94,in.detail.y+.18*crest);
         if abs(n.y)<.5{
+            // Above water, the far wall would blend over the surface in chunk draw order.
+            if !front && frame.sky.w<.5 { discard; }
             // Sample falling ribbons in world space so they continue
             // down cliffs across independently oriented block faces.
             let lane=dot(p,vec2f(1.,1.));

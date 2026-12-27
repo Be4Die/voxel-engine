@@ -40,6 +40,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 cargo test --locked -p engine-client --lib -- --ignored
+cargo test --locked -p engine-client --test water -- --ignored
 cargo test --locked -p engine-client --example sandbox -- --ignored
 cargo run --locked --release -p engine-client --example sandbox -- --headless --backend vulkan
 cargo run --locked --release -p engine-client --example sandbox -- --headless --backend gl

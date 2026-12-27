@@ -13,6 +13,7 @@ void main(){
         vec2 st=uv*.125;
         float t=flow.x;
         if(flow.y<.5){
+            if(!gl_FrontFacing && sky.a<.5) discard;
             float lane=floor(flow.z*2.)*.5*(6.2831853/128.);
             float fall=detail.z*(6.2831853/128.);
             float current=sin(lane*29.+sin(fall*3.+lane*7.)*.65);

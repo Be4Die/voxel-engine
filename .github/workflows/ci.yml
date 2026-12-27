@@ -19,12 +19,13 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev
+          sudo apt-get install -y cmake pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libvulkan1 mesa-vulkan-drivers
       - name: Set up Rust
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
           rustup default stable
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace --all-targets
+      - name: Test workspace including offscreen rendering on Mesa Vulkan
+        run: cargo test --locked --workspace --all-targets -- --include-ignored
       - run: cargo check --locked -p engine-client --target wasm32-unknown-unknown

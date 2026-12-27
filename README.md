@@ -92,6 +92,7 @@ cargo test --locked --workspace --all-targets
 ```sh
 cargo run --locked --release -p engine-client --example sandbox -- --capture target/beacon.ppm
 cargo test --locked -p engine-client --lib -- --ignored
+cargo test --locked -p engine-client --test water -- --ignored
 cargo test --locked -p engine-client --example sandbox -- --ignored
 ```
 
