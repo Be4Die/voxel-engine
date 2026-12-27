@@ -1,6 +1,6 @@
 use crate::{
     mesh::Mesh,
-    sky::{Assets, Dome, SkyFrame},
+    sky::{Assets, Dome, MAX_LIGHTS, SkyFrame},
 };
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::Arc;
@@ -32,8 +32,8 @@ struct Uniform {
     direct: [f32; 4],
     fog: [f32; 4],
     star: [f32; 4],
-    lights: [[f32; 4]; 4],
-    colors: [[f32; 4]; 4],
+    lights: [[f32; 4]; MAX_LIGHTS],
+    colors: [[f32; 4]; MAX_LIGHTS],
     grass_contact: [f32; 4],
 }
 pub struct Camera {
@@ -736,6 +736,18 @@ impl WgpuRenderer {
         let dome = self.sky.get_mut().map(|d| d.get_mut().unwrap());
         let atmosphere = dome.as_ref().map_or_else(SkyFrame::default, |s| s.frame);
         let light = atmosphere.lighting;
+        // Compact disabled slots once per frame. Precompute radiance and the
+        // inverse squared radius instead of dividing at every fragment.
+        let mut lights = [[0.; 4]; MAX_LIGHTS];
+        let mut colors = [[0.; 4]; MAX_LIGHTS];
+        let mut range = 0_f32;
+        let mut count = 0;
+        for p in light.active_points() {
+            lights[count] = p.position.extend(1. / (p.radius * p.radius)).to_array();
+            colors[count] = (p.color * p.intensity).extend(0.).to_array();
+            range = range.max(camera.eye.distance(p.position) + p.radius);
+            count += 1;
+        }
         let frame = Uniform {
             vp: vp.to_cols_array(),
             eye_time: camera.eye.extend(camera.time).to_array(),
@@ -762,7 +774,8 @@ impl WgpuRenderer {
                 .map_or(Mat4::IDENTITY, |s| s.vp)
                 .to_cols_array(),
             shadow: shadow.as_ref().map_or([0.; 4], |s| s.params),
-            ambient: light.ambient.extend(0.).to_array(),
+            // Beyond the farthest sphere, skip the whole local-light loop.
+            ambient: light.ambient.extend(range).to_array(),
             direct: light.direct.extend(light.intensity).to_array(),
             fog: [
                 light.fog_density,
@@ -774,10 +787,10 @@ impl WgpuRenderer {
                 atmosphere.star_alpha,
                 atmosphere.rotation.cos(),
                 atmosphere.rotation.sin(),
-                0.,
+                count as f32,
             ],
-            lights: light.points.map(|p| p.position.extend(p.radius).to_array()),
-            colors: light.points.map(|p| p.color.extend(p.intensity).to_array()),
+            lights,
+            colors,
         };
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame));

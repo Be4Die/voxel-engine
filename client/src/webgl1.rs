@@ -189,6 +189,9 @@ pub(crate) struct WebGl1 {
     sky: Location,
     sun: Location,
     direct: Location,
+    lamps: Location,
+    tints: Location,
+    lamp_range: Location,
     clock: Location,
     eye: Location,
     grass_contact: Location,
@@ -249,6 +252,9 @@ impl WebGl1 {
             sky: location("sky")?,
             sun: location("sun")?,
             direct: location("direct")?,
+            lamps: location("lamps[0]")?,
+            tints: location("tints[0]")?,
+            lamp_range: location("lamp_range")?,
             clock: location("clock")?,
             eye: location("eye")?,
             grass_contact: location("grass_contact")?,
@@ -381,6 +387,21 @@ impl WebGl1 {
         gl.uniform4fv_with_f32_array(Some(&self.grass_contact), &camera.grass_uniform());
         gl.uniform3fv_with_f32_array(Some(&self.sun), &camera.sun.to_array());
         gl.uniform3fv_with_f32_array(Some(&self.direct), &(l.direct * l.intensity).to_array());
+        // Six lamps leave room for the atlas, sky and range on WebGL 1
+        // devices with only 16 fragment uniform vectors. Work relative to
+        // the eye to preserve precision far from the world origin.
+        let mut lamps = [[0.; 4]; 6];
+        let mut tints = [[0.; 4]; 6];
+        let mut range = 0_f32;
+        for (i, p) in l.active_points().take(6).enumerate() {
+            let v = p.position - camera.eye;
+            lamps[i] = (v.extend(p.radius) / 64.).to_array();
+            tints[i] = p.color.extend(p.intensity).to_array();
+            range = range.max(v.length() + p.radius);
+        }
+        gl.uniform4fv_with_f32_array(Some(&self.lamps), lamps.as_flattened());
+        gl.uniform4fv_with_f32_array(Some(&self.tints), tints.as_flattened());
+        gl.uniform1f(Some(&self.lamp_range), range);
         let matrix = |loc: &Location, m: Mat4| {
             gl.uniform_matrix4fv_with_f32_array(Some(loc), false, &m.to_cols_array())
         };

@@ -1,10 +1,13 @@
 precision mediump float;
 uniform vec4 sky;
+uniform vec4 lamps[6], tints[6];
+uniform float lamp_range;
 varying mediump vec3 fog_ray;
 uniform sampler2D atlas;
 varying mediump vec2 uv;
 varying mediump vec2 tile;
 varying mediump vec4 light;
+varying mediump vec4 normal_ao;
 varying mediump vec3 flow;
 varying mediump vec4 detail;
 void main(){
@@ -61,7 +64,28 @@ void main(){
             texel=vec4(mix(c,vec3(.72,.97,.94),foam*.86),alpha);
         }
     }
-    vec3 rgb=texel.rgb*light.rgb;
+    // Use fragment positions: a single greedy floor quad can be
+    // substantially wider than a whole light's radius.
+    vec3 local=vec3(0.);
+    if(dist*light.w<lamp_range){
+        vec3 p=fog_ray*(light.w/64.);
+        for(int i=0;i<6;i++){
+            vec4 lamp=lamps[i];
+            if(lamp.w<=0.)break;
+            vec3 delta=lamp.xyz-p;
+            float d2=dot(delta,delta);
+            float r2=lamp.w*lamp.w;
+            if(d2<r2){
+                float s=sqrt(d2);
+                float d=s*64.;
+                float falloff=1.-d2/r2;
+                float diffuse=.06+.94*max(0.,dot(normal_ao.xyz,delta/max(s,.001)));
+                local+=tints[i].rgb*tints[i].a*diffuse*falloff*falloff/(1.+.026*d+.0016*d*d);
+            }
+        }
+        local/=1.+.13*max(local.x,max(local.y,local.z));
+    }
+    vec3 rgb=texel.rgb*(light.rgb+normal_ao.w*local);
     if(emissive)rgb=max(rgb,texel.rgb);
     float aerial=.24*smoothstep(300.,3600.,dist*light.w);
     float fog=mix(aerial,1.,smoothstep(.47,.96,dist));

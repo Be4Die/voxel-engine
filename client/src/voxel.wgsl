@@ -11,8 +11,8 @@ struct Frame {
     direct:vec4f,
     fog:vec4f,
     star:vec4f,
-    lights:array<vec4f,4>,
-    colors:array<vec4f,4>,
+    lights:array<vec4f,24>,
+    colors:array<vec4f,24>,
     grass_contact:vec4f,
 };
 @group(0) @binding(0) var<uniform> frame:Frame;
@@ -237,17 +237,19 @@ fn scattering(world:vec3f,dir:vec3f,dist:f32,shadow:f32,pixel:vec2f)->vec3f{
     let bounce=sky*.08*max(n.y,0.)+ground*(1.-abs(n.y))*.15+c.rgb*ground*(1.-shadow)*.25;
     let indirect=select(bounce*(in.light.y*.5+.5),vec3f(0.),water);
     var local=vec3f(0.);
-    for(var i=0u;i<4u;i++){
-        let lamp=frame.lights[i];
-        if lamp.w>0. {
+    if dist<frame.ambient.w {
+        for(var i=0u;i<u32(frame.star.w);i++){
+            let lamp=frame.lights[i];
             let delta=lamp.xyz-in.world;
-            let d=length(delta);
-            if d<lamp.w {
-                let falloff=1.-(d/lamp.w)*(d/lamp.w);
-                let diffuse=.1+.9*max(0.,dot(n,delta/max(d,.001)));
-                local+=frame.colors[i].rgb*frame.colors[i].w*diffuse*falloff*falloff/(1.+.03*d+.003*d*d);
+            let d2=dot(delta,delta);
+            let falloff=1.-d2*lamp.w;
+            if falloff>0. {
+                let d=sqrt(d2);
+                let diffuse=.06+.94*max(0.,dot(n,delta/max(d,.001)));
+                local+=frame.colors[i].rgb*diffuse*falloff*falloff/(1.+.026*d+.0016*d2);
             }
         }
+        local/=1.+.13*max(local.x,max(local.y,local.z));
     }
     var rgb=c.rgb*(direct+ambient+indirect+local)*ao+gleam*(.12+.88*shadow);
     // Atlas alpha 254 is reserved for self-lit, opaque effects.

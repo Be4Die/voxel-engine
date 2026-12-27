@@ -7,6 +7,11 @@ use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use wgpu::{util::DeviceExt, *};
 
+/// Sorted by importance. The WebGL 1 fallback takes the first six.
+/// Keep the uniform array lengths in voxel.wgsl in sync.
+pub const MAX_LIGHTS: usize = 24;
+pub type Lights = [Light; MAX_LIGHTS];
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Light {
     pub position: Vec3,
@@ -24,7 +29,14 @@ pub struct Lighting {
     pub fog_falloff: f32,
     pub fog_base: f32,
     pub scattering: f32,
-    pub points: [Light; 4],
+    pub points: Lights,
+}
+impl Lighting {
+    pub(crate) fn active_points(&self) -> impl Iterator<Item = &Light> {
+        self.points
+            .iter()
+            .filter(|p| p.radius > 0. && p.intensity > 0.)
+    }
 }
 impl Default for Lighting {
     fn default() -> Self {
@@ -37,7 +49,7 @@ impl Default for Lighting {
             fog_falloff: 0.,
             fog_base: 0.,
             scattering: 0.,
-            points: [Light::default(); 4],
+            points: Default::default(),
         }
     }
 }

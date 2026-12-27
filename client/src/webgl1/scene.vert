@@ -7,6 +7,7 @@ varying mediump vec3 fog_ray;
 varying mediump vec2 uv;
 varying mediump vec2 tile;
 varying mediump vec4 light;
+varying mediump vec4 normal_ao;
 varying mediump vec3 flow;
 varying mediump vec4 detail;
 void main(){
@@ -63,6 +64,7 @@ void main(){
     // Scale before interpolation so even a mediump fragment shader can
     // compute radial distance on long quads without squaring world units.
     fog_ray=(p.xyz-eye)/max(1.,clock.y);
+    normal_ao=vec4(n,ao);
     light=vec4(ao*(ambient+diffuse+sky.rgb*.08*max(n.y,0.)+vec3(.25,.35,.15)*(1.-abs(n.y))*.15),clock.y);
     uv=b.xy;
     tile=vec2(mod(b.z,16.),floor(b.z/16.))*8.;
