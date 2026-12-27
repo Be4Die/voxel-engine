@@ -1,5 +1,7 @@
 [package]
 name = "engine-core"
+description = "Voxel chunks, binary formats, ray traversal and AABB collision detection"
+repository = "https://github.com/Be4Die/voxel-engine"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
