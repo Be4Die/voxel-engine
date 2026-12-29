@@ -410,7 +410,7 @@ impl WebGl1 {
         {
             let sky_vp =
                 glam::camera::rh::proj::directx::perspective(camera.fov, aspect, 1., 4096.)
-                    * glam::camera::rh::view::look_to_mat4(Vec3::ZERO, camera.forward, Vec3::Y);
+                    * glam::camera::rh::view::look_to_mat4(Vec3::ZERO, camera.forward, camera.up());
             matrix(&self.matrix, sky_vp);
             gl.uniform3f(Some(&self.clock), 0., 0., 1.);
             for (model, transform) in models.iter().zip(frame.transforms) {

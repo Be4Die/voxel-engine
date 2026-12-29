@@ -197,6 +197,7 @@ mod tests {
             time: 0.,
             sky: [0.; 3],
             sun,
+            roll: 0.,
         };
         ShadowCamera::new(eye, sun, camera.matrix(1.), 512., 1792, true)
     }
@@ -255,6 +256,7 @@ mod tests {
             time: 0.,
             sky: [0.1; 3],
             sun: Vec3::new(1., 1., 0.).normalize(),
+            roll: 0.,
         };
         // A floating square casts a shadow onto the floor to its left.
         let mut mesh = Mesh::default();

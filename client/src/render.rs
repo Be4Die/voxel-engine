@@ -46,15 +46,24 @@ pub struct Camera {
     pub time: f32,
     pub sky: [f32; 3],
     pub sun: Vec3,
+    pub roll: f32,
 }
 impl Camera {
     pub(crate) fn grass_uniform(&self) -> [f32; 4] {
         self.grass_contact
             .map_or([0.; 4], |p| p.extend(1.).to_array())
     }
+    pub fn up(&self) -> Vec3 {
+        if self.roll == 0. {
+            return Vec3::Y;
+        }
+        let right = self.forward.cross(Vec3::Y).normalize_or(Vec3::X);
+        let base = right.cross(self.forward).normalize_or(Vec3::Y);
+        (base * self.roll.cos() + right * self.roll.sin()).normalize_or(Vec3::Y)
+    }
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         glam::camera::rh::proj::directx::perspective(self.fov, aspect, 0.18, self.far)
-            * glam::camera::rh::view::look_to_mat4(self.eye, self.forward, Vec3::Y)
+            * glam::camera::rh::view::look_to_mat4(self.eye, self.forward, self.up())
     }
 }
 pub(crate) enum MeshBuffers {
@@ -727,12 +736,13 @@ impl WgpuRenderer {
         let vp = camera.matrix(self.width as f32 / self.height as f32);
         let sun = camera.sun.try_normalize().unwrap_or(Vec3::Y);
         let shadow = self.shadow.camera(camera, sun, vp);
-        let sky_vp = glam::camera::rh::proj::directx::perspective(
-            camera.fov,
-            self.width as f32 / self.height as f32,
-            1.,
-            4096.,
-        ) * glam::camera::rh::view::look_to_mat4(camera.eye, camera.forward, Vec3::Y);
+        let sky_vp =
+            glam::camera::rh::proj::directx::perspective(
+                camera.fov,
+                self.width as f32 / self.height as f32,
+                1.,
+                4096.,
+            ) * glam::camera::rh::view::look_to_mat4(camera.eye, camera.forward, camera.up());
         let dome = self.sky.get_mut().map(|d| d.get_mut().unwrap());
         let atmosphere = dome.as_ref().map_or_else(SkyFrame::default, |s| s.frame);
         let light = atmosphere.lighting;
@@ -1352,6 +1362,7 @@ mod tests {
             time: 0.,
             sky: [0.1, 0.2, 0.3],
             sun: Vec3::Y,
+            roll: 0.,
         };
         let mut mesh = Mesh::default();
         mesh.quad([0; 3], [4, 4], 5, Face::lit(1));
@@ -1388,5 +1399,27 @@ mod tests {
         assert_eq!((stats.instances, stats.draws), (8, 2));
         gpu.renderer.set_wireframe(true);
         assert!(gpu.rgba(&cam, &single).unwrap() == gpu.rgba(&cam, &repeated).unwrap());
+    }
+
+    #[test]
+    fn camera_up_applies_roll_around_forward() {
+        let mut cam = Camera {
+            eye: Vec3::ZERO,
+            forward: Vec3::NEG_Z,
+            grass_contact: None,
+            fov: 1.,
+            far: 100.,
+            time: 0.,
+            sky: [0.; 3],
+            sun: Vec3::Y,
+            roll: 0.,
+        };
+        assert_eq!(cam.up(), Vec3::Y);
+        cam.roll = 0.25;
+        let up = cam.up();
+        let right = cam.forward.cross(Vec3::Y).normalize();
+        assert!((up.length() - 1.).abs() < 1e-5);
+        assert!(up.dot(cam.forward).abs() < 1e-5);
+        assert!(up.dot(right) > 0.2);
     }
 }

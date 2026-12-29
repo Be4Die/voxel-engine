@@ -50,6 +50,7 @@ impl Orbit {
             time,
             sky: [0.29, 0.57, 0.71],
             sun: Vec3::new(-0.55, 0.84, 0.4),
+            roll: 0.,
         }
     }
     fn rotate(&mut self, delta: Vec2) {

@@ -20,6 +20,7 @@ fn far_water_wall_cannot_tint_adjacent_surface_tiles() {
         time: 0.,
         sky: [0.29, 0.57, 0.71],
         sun: Vec3::Y,
+        roll: 0.,
     };
     let tile = |faces: &[usize]| {
         let mut mesh = Mesh::default();
