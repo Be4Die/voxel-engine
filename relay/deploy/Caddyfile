@@ -1,0 +1,5 @@
+relay.example.org {
+	reverse_proxy 127.0.0.1:9010 {
+		stream_close_delay 5m
+	}
+}

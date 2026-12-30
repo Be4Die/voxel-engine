@@ -1,0 +1,20 @@
+[package]
+name = "engine-relay"
+description = "Bounded outbound WebSocket rendezvous for peer-hosted games"
+repository = "https://github.com/Be4Die/voxel-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "engine-relay"
+path = "src/main.rs"
+
+[dependencies]
+futures-util = { version = "0.3", features = ["sink"] }
+tokio = { version = "1", features = ["rt", "net", "sync", "signal", "time", "macros"] }
+tokio-tungstenite = "0.28"
+subtle = "2"

@@ -1,0 +1,18 @@
+[Unit]
+Description=Voxel Engine WebSocket relay
+After=network.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=relay.key:/etc/engine-relay/host.key
+ExecStart=/usr/local/bin/engine-relay --bind 127.0.0.1:9010 --max-peers 256 --host-key-file %d/relay.key
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

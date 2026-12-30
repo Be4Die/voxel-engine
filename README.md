@@ -42,6 +42,7 @@ Try extending the pier. Press **5** for wood, point at the end of the pier, then
 | [engine-core](core/src/lib.rs) | Chunk storage, RLE, VOXB models, structure placement, ray traversal and AABB collision |
 | [engine-client](client/src/lib.rs) | Greedy meshing, instancing, shadows, water, particles, UI, interpolation and audio |
 | [engine-server](server/src/lib.rs) | Indexed region reads, layered SQLite storage, WebSockets and optional TLS |
+| [engine-relay](relay/src/main.rs) | Standalone binary that pairs outbound WebSockets for private games. [Build and operate](docs/relay.ru.md) |
 | [engine-editor](editor/src/main.rs) | Local browser editor for voxel models, animation frames, PNG icons and JSON datasets |
 
 The application defines materials, collision rules, simulation ticks and replication. On the server, reads check the active layer before the base world. A batch of edits becomes visible on commit.
